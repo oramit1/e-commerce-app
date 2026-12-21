@@ -5,18 +5,19 @@
 
 ## Current focus
 - **Project:** AI shopping assistant (architecture.md §4.2)
-- **Current feature:** F7 — implemented, waiting for approval to merge
-- **Branch:** `feature/f7-chat-assistant` (pushed)
-- **Spec:** `context/features/f7-chat-assistant.md`
-- **Next action:** after approval, merge into `dev` (--no-ff), rerun all tests on `dev`, push, delete the branch. The manual Gemini check (5 prompts) runs only when the user asks. Then F8 (chat UI).
+- **Current feature:** F8 — in progress (user said: start without a plan, stop only on conflicts)
+- **Branch:** `feature/f8-chat-ui`
+- **Spec:** `context/features/f8-chat-ui.md`
+- **Steps:** 1 API services + models · 2 ChatStore · 3 components · 4 mount in shell · 5 visual check · 6 manual Gemini check (≤ 10 messages) · 7 wrap-up
+- **Next action:** step 1
 
 ## Roadmap
 | # | Feature | Scope | Status |
 |---|---|---|---|
 | F0–F5 | Shop: setup, auth, products, orders, web customer, web admin | api + web | ✅ Done (merged into `dev`) |
 | F6 | Order proposals | api: migration, `ProposalsService`, `propose`, `POST /order-proposals/:id/confirm` + `cancel`, X1–X12 | ✅ Done (merged into `dev`) |
-| F7 | Chat assistant | api: `POST /chat`, `LlmClient` (Gemini + Mock), tools, ports, system prompt, rate limit, S1–S17, L1–L7 | 🟢 Done on branch, awaiting merge approval |
-| F8 | Chat UI | web: floating button, panel, product cards, proposal card, UC1–UC9 | ⬜ Not started |
+| F7 | Chat assistant | api: `POST /chat`, `LlmClient` (Gemini + Mock), tools, ports, system prompt, rate limit, S1–S17, L1–L7 | ✅ Done (merged into `dev`) |
+| F8 | Chat UI | web: floating button, panel, product cards, proposal card, UC1–UC9 | 🟡 In progress |
 | F9 | Streaming (optional) | api + web: stream reply tokens and tool-step events | ⬜ Optional |
 
 F6 and F8 can run in parallel (api vs web) once the proposal response shape (architecture §8.2) is fixed.
@@ -76,7 +77,7 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - The manual Gemini check (spec: 5 prompts) has not been run yet; it needs the user's go-ahead (quota).
 
 ## Done
-- F0–F6: see `git log` on `dev`.
+- F0–F7: see `git log` on `dev`.
 
 ## Session log
 | Date | Feature | Summary |
