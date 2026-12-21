@@ -8,8 +8,8 @@
 - **Current feature:** F7 — in progress (plan approved)
 - **Branch:** `feature/f7-chat-assistant`
 - **Spec:** `context/features/f7-chat-assistant.md`
-- **Steps:** 1 config + errors + SDK ✅ · 2 read SDK docs ✅ · 3 LLM clients ✅ · 4 orders/products methods + ports · 5 tools · 6 prompt + rate limit + loop + endpoint · 7 e2e · 8 wrap-up
-- **Next action:** step 4
+- **Steps:** 1 config + errors + SDK ✅ · 2 read SDK docs ✅ · 3 LLM clients ✅ · 4 orders/products methods + ports ✅ · 5 tools · 6 prompt + rate limit + loop + endpoint · 7 e2e · 8 wrap-up
+- **Next action:** step 5
 
 ## Roadmap
 | # | Feature | Scope | Status |

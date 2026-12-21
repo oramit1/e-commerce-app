@@ -39,6 +39,15 @@ const LIST_SQL = `
   ORDER BY created_at DESC, id DESC
   LIMIT $5`;
 
+/** Catalog search for the chat assistant: active only, same escaped ILIKE as the list, optional max price. */
+const SEARCH_ACTIVE_SQL = `
+  SELECT ${PRODUCT_COLUMNS} FROM products
+  WHERE is_active = true
+    AND name ILIKE '%' || $1::text || '%' ESCAPE '\\'
+    AND ($2::int IS NULL OR price_cents <= $2::int)
+  ORDER BY created_at DESC, id DESC
+  LIMIT $3`;
+
 const GET_SQL = `
   SELECT ${PRODUCT_COLUMNS} FROM products
   WHERE id = $1 AND ($2::boolean OR is_active = true)`;
@@ -102,6 +111,20 @@ export class ProductsService {
       (row) => new ProductResponse(row),
       (row) => encodeCursor({ createdAt: row.cursor_created_at, id: row.id }),
     );
+  }
+
+  /** Active products whose name contains `term` (escaped), optionally at most maxPriceCents. */
+  async searchActive(
+    term: string,
+    maxPriceCents: number | undefined,
+    limit: number,
+  ): Promise<ProductResponse[]> {
+    const rows = await queryRowsOnce<ProductRow>(
+      this.dataSource,
+      SEARCH_ACTIVE_SQL,
+      [escapeLikePattern(term), maxPriceCents ?? null, limit],
+    );
+    return rows.map((row) => new ProductResponse(row));
   }
 
   async getById(id: string, user: AuthUser): Promise<ProductResponse> {
