@@ -293,7 +293,8 @@ UPDATE order_proposals SET status = 'CONFIRMED', order_id = $orderId WHERE id = 
 ### 9.4 Chat turn
 - Max 5 tool rounds; after that a fixed reply ("I couldn't complete that, please rephrase").
 - Execute up to 5 tool calls per round; at most one `propose_order` per reply.
-- The response carries `products` from the last search and the `proposal` created in this turn.
+- The response carries `products` returned by `search_products` / `get_product` in this turn
+  (newest first, deduped, ≤ 10) and the `proposal` created in this turn.
 - LLM errors (timeout, 429, 5xx, safety block) → 503 `CHAT_UNAVAILABLE`, logged without message content.
 
 ## 10. Edge cases

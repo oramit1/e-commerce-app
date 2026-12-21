@@ -5,17 +5,18 @@
 
 ## Current focus
 - **Project:** AI shopping assistant (architecture.md §4.2)
-- **Current feature:** F6 — implemented, waiting for approval to merge
-- **Branch:** `feature/f6-proposals` (pushed)
-- **Spec:** `context/features/f6-proposals.md`
-- **Next action:** after approval, merge into `dev` (--no-ff), rerun all tests on `dev`, push, delete the branch; then F7
+- **Current feature:** F7 — in progress (plan approved)
+- **Branch:** `feature/f7-chat-assistant`
+- **Spec:** `context/features/f7-chat-assistant.md`
+- **Steps:** 1 config + errors + SDK · 2 read SDK docs · 3 LLM clients · 4 orders/products methods + ports · 5 tools · 6 prompt + rate limit + loop + endpoint · 7 e2e · 8 wrap-up
+- **Next action:** step 1
 
 ## Roadmap
 | # | Feature | Scope | Status |
 |---|---|---|---|
 | F0–F5 | Shop: setup, auth, products, orders, web customer, web admin | api + web | ✅ Done (merged into `dev`) |
-| F6 | Order proposals | api: migration, `ProposalsService`, `propose`, `POST /order-proposals/:id/confirm` + `cancel`, X1–X12 | 🟢 Done on branch, awaiting merge approval |
-| F7 | Chat assistant | api: `POST /chat`, `LlmClient` (Gemini + Mock), tools, ports, system prompt, rate limit, S1–S17, L1–L7 | ⬜ Not started |
+| F6 | Order proposals | api: migration, `ProposalsService`, `propose`, `POST /order-proposals/:id/confirm` + `cancel`, X1–X12 | ✅ Done (merged into `dev`) |
+| F7 | Chat assistant | api: `POST /chat`, `LlmClient` (Gemini + Mock), tools, ports, system prompt, rate limit, S1–S17, L1–L7 | 🟡 In progress |
 | F8 | Chat UI | web: floating button, panel, product cards, proposal card, UC1–UC9 | ⬜ Not started |
 | F9 | Streaming (optional) | api + web: stream reply tokens and tool-step events | ⬜ Optional |
 
@@ -62,7 +63,7 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - Global rate limiting and token streaming not implemented.
 
 ## Done
-- F0–F5: see `git log` on `dev`.
+- F0–F6: see `git log` on `dev`.
 
 ## Session log
 | Date | Feature | Summary |
