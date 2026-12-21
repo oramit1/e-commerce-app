@@ -3,9 +3,13 @@ import {
   BlockedReason,
   FinishReason,
   GenerateContentResponse,
+  ThinkingLevel,
   type Content,
+  type GoogleGenAI,
 } from '@google/genai';
 import {
+  GeminiLlmClient,
+  minThinkingLevel,
   toFunctionDeclaration,
   toGeminiContents,
   toLlmError,
@@ -227,5 +231,41 @@ describe('toLlmError', () => {
     expect(toLlmError(new TypeError('fetch failed'), live)).toBeInstanceOf(
       LlmUnavailableError,
     );
+  });
+});
+
+describe('minThinkingLevel', () => {
+  it.each([
+    ['gemini-3.5-flash-lite', ThinkingLevel.MINIMAL],
+    ['gemini-3.1-flash-lite', ThinkingLevel.MINIMAL],
+    ['gemini-3.6-flash', ThinkingLevel.MINIMAL],
+    ['models/gemini-3.5-flash-lite', ThinkingLevel.MINIMAL],
+    // `minimal` returns an error on these; `low` is their lowest level.
+    ['gemini-3.8-flash', ThinkingLevel.LOW],
+    ['gemini-3.1-pro-preview', ThinkingLevel.LOW],
+    // Other families keep the model default.
+    ['gemini-2.5-flash', undefined],
+  ])('%s → %s', (model, level) => {
+    expect(minThinkingLevel(model)).toBe(level);
+  });
+});
+
+describe('GeminiLlmClient request config', () => {
+  it('sends the minimum thinking level with every call (SDK stubbed, no network)', async () => {
+    const client = new GeminiLlmClient('test-key', 'gemini-3.5-flash-lite');
+    const { models } = (client as unknown as { ai: GoogleGenAI }).ai;
+    const answer = Object.assign(new GenerateContentResponse(), {
+      candidates: [{ content: { role: 'model', parts: [{ text: 'hi' }] } }],
+    });
+    const call = vi.spyOn(models, 'generateContent').mockResolvedValue(answer);
+
+    await client.generate(
+      { system: 's', messages: [{ role: 'user', text: 'hi' }], tools: [] },
+      new AbortController().signal,
+    );
+
+    expect(call.mock.calls[0]?.[0].config?.thinkingConfig).toEqual({
+      thinkingLevel: ThinkingLevel.MINIMAL,
+    });
   });
 });

@@ -8,6 +8,10 @@ export const LLM_PROVIDERS = ['gemini', 'mock'] as const;
 export type LlmProvider = (typeof LLM_PROVIDERS)[number];
 /** Tests and local work run without a key; Gemini is opt-in. */
 export const DEFAULT_LLM_PROVIDER: LlmProvider = 'mock';
+/** One model call (one round of the chat loop). */
+export const DEFAULT_LLM_CALL_TIMEOUT_MS = 30_000;
+/** A whole /chat turn: every model call and tool run together. */
+export const DEFAULT_CHAT_TURN_BUDGET_MS = 60_000;
 
 export interface EnvVars {
   DB_HOST: string;
@@ -22,7 +26,12 @@ export interface EnvVars {
   LLM_PROVIDER: LlmProvider;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  LLM_CALL_TIMEOUT_MS: number;
+  CHAT_TURN_BUDGET_MS: number;
 }
+
+const positiveMs = (fallback: number) =>
+  Joi.number().integer().min(1).default(fallback);
 
 /** An empty value (as copied from .env.example) counts as unset; Gemini needs both, see validateEnv. */
 const geminiSetting = Joi.string().empty('').optional();
@@ -47,6 +56,8 @@ export const envSchema = Joi.object<EnvVars, true>({
     .default(DEFAULT_LLM_PROVIDER),
   GEMINI_API_KEY: geminiSetting,
   GEMINI_MODEL: geminiSetting,
+  LLM_CALL_TIMEOUT_MS: positiveMs(DEFAULT_LLM_CALL_TIMEOUT_MS),
+  CHAT_TURN_BUDGET_MS: positiveMs(DEFAULT_CHAT_TURN_BUDGET_MS),
 });
 
 /** Fails fast with every problem listed, so a misconfigured env never boots half-way. */
