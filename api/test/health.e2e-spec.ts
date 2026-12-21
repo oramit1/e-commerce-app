@@ -1,30 +1,33 @@
 import type { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/app.setup.js';
+import { createTestApp } from './support/create-test-app.js';
 
-describe('GET /health (e2e)', () => {
+describe('Health and routing (e2e)', () => {
   let app: INestApplication<App>;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-    app = moduleRef.createNestApplication();
-    configureApp(app);
-    await app.init();
+    app = await createTestApp();
   });
 
   afterAll(async () => {
     await app.close();
   });
 
-  it('returns 200 with status ok', async () => {
+  it('GET /health is public: 200 with status ok and no token', async () => {
     await request(app.getHttpServer())
       .get('/health')
       .expect(200)
       .expect({ status: 'ok' });
+  });
+
+  it('an unknown route returns 404 NOT_FOUND in the error shape', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/does-not-exist')
+      .expect(404);
+    expect(res.body).toEqual({
+      code: 'NOT_FOUND',
+      message: expect.any(String),
+    });
   });
 });
