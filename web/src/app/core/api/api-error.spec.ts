@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { detailNumber, detailString, toApiError } from './api-error';
+import { detailNumber, detailString, toApiError, validationFieldErrors } from './api-error';
 
 const httpError = (status: number, error: unknown) =>
   new HttpErrorResponse({ status, error, url: 'http://localhost:3000/orders' });
@@ -55,5 +55,34 @@ describe('toApiError', () => {
       httpError(400, { code: 'VALIDATION_ERROR', message: 'bad', details: [] }),
     );
     expect(detailNumber(error, 'available')).toBeUndefined();
+  });
+});
+
+describe('validationFieldErrors', () => {
+  it('maps each field to its first message', () => {
+    const error = toApiError(
+      httpError(400, {
+        code: 'VALIDATION_ERROR',
+        message: 'Validation failed',
+        details: [
+          { field: 'name', messages: ['name must be shorter', 'second'] },
+          { field: 'priceCents', messages: ['priceCents must not be greater than 10000000'] },
+        ],
+      }),
+    );
+    expect(validationFieldErrors(error)).toEqual({
+      name: 'name must be shorter',
+      priceCents: 'priceCents must not be greater than 10000000',
+    });
+  });
+
+  it('returns nothing for other errors or malformed details', () => {
+    expect(validationFieldErrors(toApiError(httpError(409, { code: 'X', message: 'm' })))).toEqual(
+      {},
+    );
+    const malformed = toApiError(
+      httpError(400, { code: 'VALIDATION_ERROR', message: 'm', details: [null, { field: 1 }] }),
+    );
+    expect(validationFieldErrors(malformed)).toEqual({});
   });
 });
