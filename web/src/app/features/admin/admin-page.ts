@@ -6,7 +6,9 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
   template: `
     <section class="flex flex-col gap-2">
       <h1 class="mat-font-headline-sm m-0">Admin</h1>
-      <p class="mat-font-body-md m-0 placeholder-text">Product and order management will appear here.</p>
+      <p class="mat-font-body-md m-0 placeholder-text">
+        Product and order management will appear here.
+      </p>
     </section>
   `,
   styles: `
