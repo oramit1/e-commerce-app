@@ -24,12 +24,9 @@ export interface EnvVars {
   GEMINI_MODEL?: string;
 }
 
-/** Required (non-empty) only for Gemini; an empty value copied from .env.example is fine for mock. */
-const requiredForGemini = Joi.string().when('LLM_PROVIDER', {
-  is: 'gemini',
-  then: Joi.required(),
-  otherwise: Joi.optional().empty(''),
-});
+/** An empty value (as copied from .env.example) counts as unset; Gemini needs both, see validateEnv. */
+const geminiSetting = Joi.string().empty('').optional();
+const REQUIRED_FOR_GEMINI = ['GEMINI_API_KEY', 'GEMINI_MODEL'] as const;
 
 export const envSchema = Joi.object<EnvVars, true>({
   DB_HOST: Joi.string().required(),
@@ -48,8 +45,8 @@ export const envSchema = Joi.object<EnvVars, true>({
   LLM_PROVIDER: Joi.string()
     .valid(...LLM_PROVIDERS)
     .default(DEFAULT_LLM_PROVIDER),
-  GEMINI_API_KEY: requiredForGemini,
-  GEMINI_MODEL: requiredForGemini,
+  GEMINI_API_KEY: geminiSetting,
+  GEMINI_MODEL: geminiSetting,
 });
 
 /** Fails fast with every problem listed, so a misconfigured env never boots half-way. */
@@ -58,8 +55,23 @@ export function validateEnv(raw: Record<string, unknown>): EnvVars {
     abortEarly: false,
     allowUnknown: true,
   });
-  if (error) {
-    throw new Error(`Invalid environment configuration: ${error.message}`);
+  const problems = [
+    ...(error ? [error.message] : []),
+    ...missingGeminiSettings(value),
+  ];
+  if (problems.length > 0) {
+    throw new Error(
+      `Invalid environment configuration: ${problems.join('. ')}`,
+    );
   }
   return value;
+}
+
+function missingGeminiSettings(env: EnvVars): string[] {
+  if (env.LLM_PROVIDER !== 'gemini') {
+    return [];
+  }
+  return REQUIRED_FOR_GEMINI.filter((name) => env[name] === undefined).map(
+    (name) => `"${name}" is required when LLM_PROVIDER=gemini`,
+  );
 }
