@@ -8,8 +8,8 @@
 - **Current feature:** F8 — in progress (user said: start without a plan, stop only on conflicts)
 - **Branch:** `feature/f8-chat-ui`
 - **Spec:** `context/features/f8-chat-ui.md`
-- **Steps:** 1 API services + models ✅ · 2 ChatStore ✅ · 3 components ✅ · 4 mount in shell ✅ · 5 visual check · 6 manual Gemini check (≤ 10 messages) · 7 wrap-up
-- **Next action:** step 5 (visual check with stubbed /chat responses)
+- **Steps:** 1 API services + models ✅ · 2 ChatStore ✅ · 3 components ✅ · 4 mount in shell ✅ · 5 visual check ✅ (stubbed /chat, 12 screenshots) · 6 manual Gemini check ⛔ blocked · 7 wrap-up ✅ (report sent)
+- **Next action:** waiting for the user: restart the API on :3000 with the current `dev` build (the running one predates F7, `/chat` → 404) and approve the manual Gemini check; then approval to merge into `dev`
 
 ## Roadmap
 | # | Feature | Scope | Status |
@@ -44,6 +44,10 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 | 2026-12-21 | `CatalogPort.getById(user, productId)` (spec had no user) | Reuses `ProductsService.getById` visibility rules instead of a second lookup |
 | 2026-12-21 | Order dates for the assistant are whole Israel-time days, converted in SQL (`::timestamp AT TIME ZONE`) | DST-correct; the model never converts time zones; `createdAt` sent as local "YYYY-MM-DD HH:mm" |
 | 2026-12-21 | Every e2e app overrides `LLM_CLIENT` with a `MockLlmClient` (`test/support/create-test-app.ts`) | No e2e test can reach Gemini, whatever `.env` says |
+| 2026-12-21 | F8: chat cleared only on explicit logout (`ChatStore.forgetUser` in `App.logout`); a 401 only drops the user from memory | Spec: 401 keeps history; logout must not leak it to the next user |
+| 2026-12-21 | F8: proposal card adds a `cancelling` state; non-409 confirm/cancel failures return to `open` with a notice | Both endpoints are idempotent, so retrying is safe; result of a network failure is unknown |
+| 2026-12-21 | F8: assistant replies are cut to 2000 chars in the history sent to `/chat` | API DTO caps content at 2000; a long reply would otherwise break every later request |
+| 2026-12-21 | F8: launcher and panel are `@defer`red; `ChatStore` is eager (shell needs `useUser`/`forgetUser`) | Initial bundle +24 kB raw / +3.5 kB gzip |
 | 2026-12-21 | Money strings via `common/money/format-cents.ts` (`en-US`, ILS → "₪1,234.50") | One deterministic formatter for the API (F7 tools use it too) |
 
 ## Notes for the next agent (gotchas)
@@ -60,6 +64,11 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - npm blocks `protobufjs`'s postinstall script (an `@google/genai` dependency); the SDK works without it. Don't approve install scripts without asking.
 - `npm run lint` exits 0 even with warnings: check its output (`grep -c warning`), not just the exit code.
 - `LLM_PROVIDER=mock` with no script answers a fixed "mock mode" text: F8 can be built without Gemini quota.
+- **Web typography:** `mat-font-*` classes are used since F4 but never emitted (theme has no `mat.system-classes()`), so they do nothing. The chat maps them to `--mat-sys-*` type tokens locally (`features/chat/chat-typography.ts`). Turning on system classes globally would change F4/F5 visuals — ask first.
+- CDK `cdkTextareaAutosize` sizes the content box: put border/padding on a wrapper, not on the textarea (with `border-box` it collapses to one line minus padding).
+- `viewChild('ref')` on an element with a Material directive (e.g. `mat-fab`) returns the directive; use `{ read: ElementRef }`.
+- `white-space: pre-wrap` shows template whitespace: keep `{{ text }}` tight inside its element.
+- Web visual checks: stub `/chat` and `/order-proposals/*` with CDP `Fetch.requestPaused` (answer the CORS preflight too); no quota, no DB changes.
 - Chat e2e: one shared `MockLlmClient`, `reset()` in `beforeEach`, then `enqueue(...)` the script; assert what the model received via `llm.requests`.
 
 ## Open questions
@@ -74,7 +83,9 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - Global rate limiting and token streaming not implemented.
 - Chat search is a plain name `ILIKE` substring: multi-word queries that aren't a substring of the name find nothing (the prompt asks for 1–2 keywords).
 - If the model fails after `propose_order` ran in an earlier round, the request is a 503 and the open proposal simply expires (10 min).
-- The manual Gemini check (spec: 5 prompts) has not been run yet; it needs the user's go-ahead (quota).
+- The manual Gemini checks (F7: 5 prompts; F8: ≤ 10 messages incl. confirm twice + cancel) have not been run; they need the user's go-ahead and a current API on :3000.
+- Mobile: the chat FAB can cover the last card's button at the very bottom of a page (no extra bottom padding on `main`).
+- Pre-existing: `mat-font-*` utility classes are not generated app-wide (see gotchas).
 
 ## Done
 - F0–F7: see `git log` on `dev`.
@@ -82,5 +93,6 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 ## Session log
 | Date | Feature | Summary |
 |---|---|---|
+| 2026-12-21 | F8 | F8 built on `feature/f8-chat-ui`: API services, ChatStore, launcher/panel/bubbles/product + proposal cards, shell mount; web 102, api 216 + 102 e2e pass; visual check with stubbed API; manual Gemini check blocked (old API on :3000) |
 | 2026-12-21 | F7 | F7 built: config, LlmClient (Gemini + Mock), ports, 6 tools, loop, prompt, rate limit; 216 unit + 102 e2e pass; fail-proofs for S6 and the user-id privacy test done |
 | 2026-12-21 | F5, F6 | F5 merged into `dev`. F6 built: migration, `ProposalsService.create`, confirm/cancel, shared order placement; 107 unit + 81 e2e pass; fail-proofs for X2 and X4 done |
