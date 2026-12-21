@@ -5,16 +5,17 @@
 
 ## Current focus
 - **Project:** AI shopping assistant (architecture.md §4.2)
-- **Current feature:** F6 — not started
-- **Branch:** —
+- **Current feature:** F6 — in progress (plan approved)
+- **Branch:** `feature/f6-proposals`
 - **Spec:** `context/features/f6-proposals.md`
-- **Next action:** read all context files and the F6 spec, then present the F6 plan and wait for approval
+- **Steps:** 1 migration + entities ✅ · 2 errors + shared order function · 3 `create` + formatter · 4 confirm/cancel · 5 e2e + fail-proofs · 6 wrap-up
+- **Next action:** step 2
 
 ## Roadmap
 | # | Feature | Scope | Status |
 |---|---|---|---|
 | F0–F5 | Shop: setup, auth, products, orders, web customer, web admin | api + web | ✅ Done (merged into `dev`) |
-| F6 | Order proposals | api: migration, `ProposalsService`, `propose`, `POST /order-proposals/:id/confirm` + `cancel`, X1–X12 | ⬜ Not started |
+| F6 | Order proposals | api: migration, `ProposalsService`, `propose`, `POST /order-proposals/:id/confirm` + `cancel`, X1–X12 | 🟡 In progress |
 | F7 | Chat assistant | api: `POST /chat`, `LlmClient` (Gemini + Mock), tools, ports, system prompt, rate limit, S1–S17, L1–L7 | ⬜ Not started |
 | F8 | Chat UI | web: floating button, panel, product cards, proposal card, UC1–UC9 | ⬜ Not started |
 | F9 | Streaming (optional) | api + web: stream reply tokens and tool-step events | ⬜ Optional |
