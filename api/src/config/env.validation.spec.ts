@@ -55,3 +55,34 @@ describe('validateEnv: LLM settings', () => {
     );
   });
 });
+
+describe('validateEnv: chat timeouts', () => {
+  it('defaults to 30 s per model call and 60 s per turn', () => {
+    const env = validateEnv(base);
+    expect(env.LLM_CALL_TIMEOUT_MS).toBe(30_000);
+    expect(env.CHAT_TURN_BUDGET_MS).toBe(60_000);
+  });
+
+  it('reads numeric strings from the environment', () => {
+    const env = validateEnv({
+      ...base,
+      LLM_CALL_TIMEOUT_MS: '45000',
+      CHAT_TURN_BUDGET_MS: '90000',
+    });
+    expect(env.LLM_CALL_TIMEOUT_MS).toBe(45_000);
+    expect(env.CHAT_TURN_BUDGET_MS).toBe(90_000);
+  });
+
+  it.each([
+    ['LLM_CALL_TIMEOUT_MS', 'abc'],
+    ['LLM_CALL_TIMEOUT_MS', '-1'],
+    ['LLM_CALL_TIMEOUT_MS', '0'],
+    ['LLM_CALL_TIMEOUT_MS', '1.5'],
+    ['CHAT_TURN_BUDGET_MS', 'soon'],
+    ['CHAT_TURN_BUDGET_MS', '-60000'],
+  ])('rejects %s=%s', (name, value) => {
+    expect(() => validateEnv({ ...base, [name]: value })).toThrow(
+      new RegExp(name),
+    );
+  });
+});

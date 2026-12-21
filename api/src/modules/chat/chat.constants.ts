@@ -3,7 +3,16 @@ export const MAX_HISTORY_MESSAGES = 20;
 export const MAX_MESSAGE_CHARS = 2000;
 export const MAX_TOOL_ROUNDS = 5;
 export const MAX_TOOL_CALLS_PER_ROUND = 5;
-export const LLM_TIMEOUT_MS = 15_000;
+
+/** DI token for the chat deadlines (from config: LLM_CALL_TIMEOUT_MS, CHAT_TURN_BUDGET_MS). */
+export const CHAT_TIMEOUTS = Symbol('CHAT_TIMEOUTS');
+
+export interface ChatTimeouts {
+  /** One model call. */
+  callTimeoutMs: number;
+  /** The whole turn: every model call and tool run together. */
+  turnBudgetMs: number;
+}
 
 /** Per user, per API instance (L6): at most this many messages in the window. */
 export const CHAT_RATE_LIMIT = 10;

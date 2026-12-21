@@ -21,7 +21,15 @@ export interface AppConfig {
   };
   jwt: { secret: string; expiresIn: string };
   /** apiKey and model are set whenever provider is 'gemini' (enforced by env validation). */
-  llm: { provider: LlmProvider; apiKey?: string; model?: string };
+  llm: {
+    provider: LlmProvider;
+    apiKey?: string;
+    model?: string;
+    /** Deadline for one model call. */
+    callTimeoutMs: number;
+    /** Deadline for a whole /chat turn (all rounds and tools). */
+    turnBudgetMs: number;
+  };
 }
 
 export function toAppConfig(env: EnvVars): AppConfig {
@@ -40,6 +48,8 @@ export function toAppConfig(env: EnvVars): AppConfig {
       provider: env.LLM_PROVIDER,
       apiKey: env.GEMINI_API_KEY,
       model: env.GEMINI_MODEL,
+      callTimeoutMs: env.LLM_CALL_TIMEOUT_MS,
+      turnBudgetMs: env.CHAT_TURN_BUDGET_MS,
     },
   };
 }

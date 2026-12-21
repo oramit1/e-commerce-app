@@ -2,6 +2,7 @@ import {
   ApiError,
   FinishReason,
   GoogleGenAI,
+  ThinkingLevel,
   type Content,
   type FunctionDeclaration,
   type GenerateContentResponse,
@@ -32,15 +33,19 @@ import {
  * - Gemini 3 returns thought signatures on the model's parts; they must go back unchanged in the
  *   next request of the same loop. We keep the model's whole Content as opaque `providerData`
  *   and replay it as-is, exactly like the SDK's own loop does.
+ * - Thinking is set to the lowest level the model accepts (see minThinkingLevel): chat turns are
+ *   short tool lookups, and every round of thinking adds latency against our deadlines.
  */
 export class GeminiLlmClient implements LlmClient {
   private readonly ai: GoogleGenAI;
+  private readonly thinkingLevel: ThinkingLevel | undefined;
 
   constructor(
     apiKey: string,
     private readonly model: string,
   ) {
     this.ai = new GoogleGenAI({ apiKey });
+    this.thinkingLevel = minThinkingLevel(model);
   }
 
   async generate(request: LlmRequest, signal: AbortSignal): Promise<LlmResult> {
@@ -55,6 +60,9 @@ export class GeminiLlmClient implements LlmClient {
             { functionDeclarations: request.tools.map(toFunctionDeclaration) },
           ],
           abortSignal: signal,
+          ...(this.thinkingLevel
+            ? { thinkingConfig: { thinkingLevel: this.thinkingLevel } }
+            : {}),
         },
       });
     } catch (error) {
@@ -62,6 +70,24 @@ export class GeminiLlmClient implements LlmClient {
     }
     return toLlmResult(response);
   }
+}
+
+/**
+ * The lowest thinking level a model accepts, per the Gemini thinking docs (checked 2026-12-21,
+ * aistudio.google.com/docs/thinking): Gemini 3.x Flash and Flash-Lite accept `minimal`
+ * ("near-off"; thinking can't be fully turned off on 3.x), except gemini-3.8-flash and the
+ * 3.x Pro models, whose lowest is `low` (`minimal` returns an error). Other families
+ * (2.x thinking budgets, Gemini 4) get no setting, so the model's default applies.
+ */
+export function minThinkingLevel(model: string): ThinkingLevel | undefined {
+  const id = model.replace(/^models\//, '');
+  if (!id.startsWith('gemini-3')) {
+    return undefined;
+  }
+  if (id.startsWith('gemini-3.8-flash') || id.includes('-pro')) {
+    return ThinkingLevel.LOW;
+  }
+  return ThinkingLevel.MINIMAL;
 }
 
 export function toFunctionDeclaration(
