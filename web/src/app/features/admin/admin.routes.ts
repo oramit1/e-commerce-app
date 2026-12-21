@@ -14,6 +14,11 @@ export const ADMIN_ROUTES: Routes = [
         loadComponent: () =>
           import('./products/admin-products-page').then((m) => m.AdminProductsPage),
       },
+      {
+        path: 'orders',
+        title: 'Orders · Admin · Stockwise',
+        loadComponent: () => import('./orders/admin-orders-page').then((m) => m.AdminOrdersPage),
+      },
     ],
   },
 ];
