@@ -1,119 +1,136 @@
 # Code standards
 
 > Conventions for this repo. Agents must NOT edit this file.
+> Goal: code that a new developer understands quickly and that is hard to break by accident.
 
 ## 1. Repo structure
-
 ```
 /
 ├── CLAUDE.md
 ├── context/
 │   ├── architecture.md
 │   ├── ai-workflow-rules.md
-│   └── code-standards.md
-├── docker-compose.yml          # PostgreSQL
+│   ├── code-standards.md
+│   ├── progress-tracker.md
+│   └── features/               # one spec per feature (f6-proposals.md, ...)
+├── docker-compose.yml          # PostgreSQL (host port 5434)
 ├── docker/postgres/init/       # creates shop_test on first volume creation
 ├── .env.example
-├── .gitignore
-├── api/                        # NestJS
+├── api/                        # NestJS (ESM)
 │   ├── src/
-│   │   ├── main.ts
-│   │   ├── app.module.ts
-│   │   ├── app.setup.ts        # global pipes, CORS (shared by main.ts and e2e tests)
+│   │   ├── main.ts · app.module.ts · app.setup.ts
 │   │   ├── config/             # typed, validated config from env
-│   │   ├── database/
-│   │   │   ├── data-source.ts
-│   │   │   ├── data-source-options.ts
-│   │   │   ├── entities.ts     # list of all entities
-│   │   │   ├── migrations/     # + index.ts: every migration registered here
-│   │   │   ├── seed.ts         # admin user + sample products
-│   │   │   └── seed-data.ts
+│   │   ├── database/           # data source, entities list, migrations/ (+ index.ts), seed
 │   │   ├── common/
-│   │   │   ├── decorators/     # @Public, @Roles, @CurrentUser
-│   │   │   ├── guards/         # JwtAuthGuard, RolesGuard
-│   │   │   ├── filters/        # global exception filter → { code, message, details }
-│   │   │   ├── errors/         # domain error classes + codes
+│   │   │   ├── auth/ decorators/ guards/ filters/ errors/ pipes/
+│   │   │   ├── money/          # formatCents: cents → "₪1,234.50" (one formatter for the whole API)
+│   │   │   ├── database/       # queryRows, queryRowsOnce, withTransactionRetry
 │   │   │   └── pagination/     # cursor encode/decode, CursorPage<T>
 │   │   └── modules/
-│   │       ├── health/         # infrastructure, controller only
-│   │       ├── auth/
-│   │       ├── users/
-│   │       ├── products/
-│   │       └── orders/
-│   └── test/                   # e2e tests (incl. orders.concurrency.e2e-spec.ts)
-└── web/                        # Angular
-    └── src/app/
-        ├── core/               # auth service, interceptors, guards, api client
-        ├── shared/             # reusable UI components, pipes (e.g. money pipe)
-        ├── features/
-        │   ├── auth/
-        │   ├── catalog/
-        │   ├── orders/
-        │   └── admin/
-        └── styles/             # theme, tokens
+│   │       ├── health/ auth/ users/ products/ orders/
+│   │       ├── proposals/      # order proposals + confirm/cancel
+│   │       └── chat/
+│   │           ├── chat.controller.ts · chat.service.ts · chat.module.ts
+│   │           ├── dto/
+│   │           ├── llm/        # llm-client.ts (interface), gemini.client.ts, mock.client.ts
+│   │           ├── tools/      # one file per tool + tool-registry.ts
+│   │           ├── ports/      # CatalogPort, OrdersPort, ProposalsPort (+ in-process adapters)
+│   │           ├── prompt/     # system-prompt.ts
+│   │           └── rate-limit/ # per-user limiter
+│   └── test/                   # e2e tests
+└── web/src/app/
+    ├── core/                   # auth, interceptors, guards, API services
+    ├── shared/                 # reusable components, pipes (money)
+    ├── features/
+    │   ├── auth/ catalog/ orders/ admin/
+    │   └── chat/               # chat button, panel, message list, product + proposal cards
+    └── styles/                 # theme, tokens
 ```
+Feature modules: `*.module.ts`, `*.controller.ts`, `*.service.ts`, `dto/`, `*.service.spec.ts`
+(+ `entities/` when they own tables). Infrastructure modules may be controller-only.
 
-Each feature module contains: `*.module.ts`, `*.controller.ts`, `*.service.ts`, `entities/`, `dto/`, `*.service.spec.ts`.
-Small infrastructure modules with no business logic (like `health`) may have only a module and a controller.
+## 2. Writing understandable code
+- **Names say what, not how:** `confirmProposal`, not `handle2`; `isExpired`, not `flag`.
+- **Small functions, one job each.** If you need "and" to describe it, split it.
+- **Early returns** over nested ifs. Max ~2 levels of nesting.
+- **No magic numbers or strings:** named constants (`PROPOSAL_TTL_MINUTES`, `MAX_TOOL_ROUNDS`).
+- **Comments explain why**, not what. Every non-obvious SQL statement gets a one-line "why" comment.
+- **One way to do a thing.** Reuse existing helpers (`queryRows`, `withTransactionRetry`, cursor,
+  errors, UUID pipe) instead of writing a second version.
+- **No dead code**, no commented-out code, no leftover `console.log`.
+- **Make illegal states unrepresentable:** DB constraints and TypeScript types first, runtime checks second.
 
-## 2. General (TypeScript)
-- `strict: true`. No `any` (use `unknown` + narrowing if needed).
-- Prefer small, focused functions. Early returns over nested ifs.
-- `async/await`, never mixed with `.then()` chains.
-- No magic numbers or strings: constants or enums.
-- Comments explain **why**, not what.
-- The API is ESM: relative imports end in `.js`; use `import.meta.dirname`, not `__dirname`.
-- TypeORM entities that reference each other must type the relation as `Relation<T>`
-  (e.g. `order: Relation<Order>`). Without it, ESM circular imports fail at startup.
+## 3. TypeScript
+- `strict: true`. No `any` (use `unknown` + narrowing). No non-null `!` without a comment why.
+- `async/await` only, no `.then()` chains.
+- ESM: relative imports end in `.js`; `import.meta.dirname`, not `__dirname`.
+- TypeORM relations typed as `Relation<T>` (ESM circular imports).
+- Prefer `readonly` and immutable data; don't mutate function arguments.
 
-## 3. Naming
+## 4. Naming
 | Thing | Convention | Example |
 |---|---|---|
-| Files | kebab-case | `stock-adjustment.dto.ts` |
-| Classes, types, enums | PascalCase | `OrdersService`, `OrderStatus` |
-| Variables, functions | camelCase | `placeOrder` |
-| Constants | UPPER_SNAKE_CASE | `MAX_PAGE_SIZE` |
-| DB tables / columns | snake_case, plural tables | `order_items.unit_price_cents` |
-| API paths | kebab-case, plural nouns | `/products/:id/stock-adjustments` |
-| JSON fields | camelCase | `unitPriceCents`, `nextCursor` |
-| Money fields | suffix `Cents`, integer | `priceCents` |
+| Files | kebab-case | `propose-order.tool.ts` |
+| Classes, types, enums | PascalCase | `ProposalsService`, `ProposalStatus` |
+| Variables, functions | camelCase | `confirmProposal` |
+| Constants | UPPER_SNAKE_CASE | `MAX_TOOL_ROUNDS` |
+| DB tables / columns | snake_case, plural tables | `order_proposals.expires_at` |
+| API paths | kebab-case, plural nouns | `/order-proposals/:id/confirm` |
+| JSON fields | camelCase | `unitPriceCents`, `expiresAt` |
+| Money | integer, suffix `Cents`; display string suffix `Formatted` | `totalCents`, `totalFormatted` |
+| LLM tools | snake_case verbs | `search_products`, `propose_order` |
 
-## 4. Backend (NestJS)
-- **Controllers are thin:** parse input, call service, return DTO. No business logic, no DB access.
-- **Services hold business logic.** Transactions live in services (`dataSource.transaction(...)`).
-- **DTOs for every input and output.** Validate with class-validator. Never return entities directly.
-- Global `ValidationPipe` with `whitelist: true, forbidNonWhitelisted: true, transform: true`.
-- **Errors:** throw domain errors (e.g. `InsufficientStockError`); the global filter maps them to
-  `{ code, message, details }` and the right HTTP status.
-- **Database:** migrations only, `synchronize: false`. Every new migration must be registered in
-  `api/src/database/migrations/index.ts`. Migrations and seed run from `dist/` (build first).
-  Never edit a migration that has already run outside your machine; add a new one. Use the query builder or parameterized raw SQL
-  for the atomic stock update. Never string-concatenate SQL.
-- **Auth:** every route is protected by default; mark public routes with `@Public()`.
-  Admin routes use `@Roles('ADMIN')`. Use `@CurrentUser()`; never read user id from body/query for ownership.
-- Pagination: always cursor-based via the shared helper. Default `limit` 20, max 100.
-- Config through `@nestjs/config`, validated at startup. No `process.env` scattered in code.
+## 5. Backend (NestJS)
+- **Controllers are thin:** validate input, call one service method, return a DTO.
+- **Services hold business logic; transactions live in services.** Keep transactions short.
+- **DTOs for every input and output**, validated with class-validator. Never return entities.
+- Global `ValidationPipe`: `whitelist`, `forbidNonWhitelisted`, `transform`.
+- **Errors:** throw domain errors (`AppError` subclasses); the global filter maps them to `{ code, message, details }`.
+  New error codes must match `architecture.md` §8.3.
+- **SQL:** parameterized only (`$1`). Never concatenate user or model input into SQL.
+  Use `queryRows(runner, …)` inside transactions and `queryRowsOnce(dataSource, …)` outside.
+- **Migrations:** new file for every change, registered in `database/migrations/index.ts`, hand-written SQL.
+  Never edit a migration that already ran outside your machine.
+- **Auth:** routes are protected by default. Customer-only routes use `@Roles(UserRole.CUSTOMER)`.
+  Identity only via `@CurrentUser()`.
+- **Config:** `@nestjs/config`, validated at startup. New env vars: add to validation and `.env.example`.
 
-## 5. Frontend (Angular)
-- Standalone components, signals for local state, `OnPush` change detection.
-- Feature folders, lazy-loaded routes. Route guards for logged-in and admin.
-- All HTTP calls go through services in `core/` (components never call `HttpClient` directly).
-- HTTP interceptor adds the JWT and handles 401 (redirect to login).
-- Typed models matching the API DTOs.
-- Use Angular Material components + theme tokens. Tailwind for layout/spacing only. No inline styles, no hard-coded colors.
-- Every data view handles loading / empty / error / data.
-- Display money with a shared pipe (cents → formatted currency).
+## 6. LLM and tools
+- **`LlmClient` interface** is provider-agnostic: messages in, `{ text } | { toolCalls }` out, typed errors
+  (`LlmTimeoutError`, `LlmRateLimitedError`, `LlmUnavailableError`, `LlmBlockedError`).
+  Only `gemini.client.ts` imports the Gemini SDK.
+- **One file per tool**, each exporting: `name`, `description` (written for the model, short and precise),
+  `parameters` (JSON schema), `validate(args: unknown)`, `execute(args, user)`.
+- **Tool arguments are untrusted input:** validate type, ranges and lengths with the same limits as the
+  matching DTOs. Invalid → return `{ error: '…' }` to the model.
+- **Tool results are small and minimal:** only fields the model needs; truncate long text; cap list sizes;
+  include `…Formatted` money strings so the model never converts cents.
+- **Tools depend on ports**, not on other modules' internals or repositories.
+- **System prompt:** one exported constant/function in `prompt/system-prompt.ts`, with the rules from
+  `architecture.md` §4.2. Today's date is injected per request.
+- Every limit (rounds, tool calls per round, history length, message length, timeout, rate limit)
+  is a named constant or config value.
 
-## 6. Testing
-- Unit tests for services (business rules, error cases).
-- Unit tests use Vitest.
-- e2e tests (Supertest, real Postgres from Docker) for each endpoint's happy path and main errors.
-- e2e tests run only against the `shop_test` database and create their own data; never depend on seed data.
-- **Mandatory:** concurrency test for ordering the last unit, and a test that a multi-item order
-  with one out-of-stock item changes nothing (all-or-nothing).
-- Test names describe behavior: `it('rejects the order when stock is insufficient')`.
+## 7. Frontend (Angular)
+- Standalone components, signals, `OnPush`. Feature folders, lazy routes.
+- HTTP only through services in `core/`. Typed models matching API DTOs.
+- Material components + theme tokens; Tailwind for layout/spacing only. No inline styles or hard-coded colors.
+- Every data view: loading / empty / error / data.
+- Money via the shared pipe. Never compute totals in the UI from model text; use API numbers.
+- Chat state in a signal-based `ChatStore`; history persisted to `sessionStorage` (try/catch).
+- Components stay presentational where possible; logic in stores/services.
 
-## 7. Git
-- Branch flow (details in `ai-workflow-rules.md` §6): `feature/<spec-name>` from `dev` → merge `--no-ff` into `dev` → `main` only on request.
-- Small commits, one logical change each.
-- Conventional commits: `feat(orders): place order with atomic stock decrement`, `fix:`, `test:`, `refactor:`, `chore:`.
+## 8. Testing
+- **Unit (Vitest):** business rules and error selection; tool validation; chat loop with `MockLlmClient`
+  (text reply, tool round, max rounds, unknown tool, LLM errors).
+- **e2e (Supertest, `shop_test`):** each endpoint's happy path and main errors; tests create their own data.
+- **Never call the real LLM in automated tests.** Inject `MockLlmClient` in the testing module.
+- **Mandatory concurrency tests:** last unit (existing), concurrent confirms of one proposal (X2),
+  two proposals for the last unit (X9).
+- Test names describe behavior: `it('returns the same order when a proposal is confirmed twice')`.
+- Prove important tests can fail: when you add a guard, briefly remove it and confirm the test fails.
+
+## 9. Git
+- `feature/<id>-<name>` from `dev` → `--no-ff` merge into `dev` after approval → `main` only on request.
+- Small commits, one logical change each. Conventional commits:
+  `feat(proposals): confirm proposals atomically`, `fix:`, `test:`, `refactor:`, `docs:`, `chore:`.
