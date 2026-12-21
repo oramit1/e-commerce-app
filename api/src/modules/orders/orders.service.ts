@@ -36,8 +36,21 @@ const LIST_ORDERS_SQL = `
   FROM orders
   WHERE ($1::uuid IS NULL OR user_id = $1::uuid)
     AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
+    AND ($5::date IS NULL OR created_at >= ($5::date)::timestamp AT TIME ZONE $7::text)
+    AND ($6::date IS NULL OR created_at < ($6::date + 1)::timestamp AT TIME ZONE $7::text)
   ORDER BY created_at DESC, id DESC
   LIMIT $4`;
+
+/**
+ * Count and sum in SQL, never in the model (S10). The SUM of INTEGERs is a BIGINT, which node-postgres
+ * returns as a string. Days are whole local days: [from 00:00, to + 1 day 00:00) in the given zone.
+ */
+const SUMMARIZE_ORDERS_SQL = `
+  SELECT count(*)::int AS order_count, COALESCE(sum(total_cents), 0)::bigint AS total_cents
+  FROM orders
+  WHERE user_id = $1
+    AND created_at >= ($2::date)::timestamp AT TIME ZONE $4::text
+    AND created_at < ($3::date + 1)::timestamp AT TIME ZONE $4::text`;
 
 const GET_ORDER_SQL = `
   SELECT id, user_id, status, total_cents, created_at
@@ -53,6 +66,23 @@ const ITEMS_FOR_ORDERS_SQL = `
   ORDER BY oi.order_id, oi.product_id`;
 
 const ORDER_NOT_FOUND_MESSAGE = 'Order not found';
+
+/** Whole local days (`YYYY-MM-DD`, both included) in an IANA time zone such as Asia/Jerusalem. */
+export interface OrderDateRange {
+  from?: string;
+  to?: string;
+  timeZone: string;
+}
+
+export interface OrderSummary {
+  orderCount: number;
+  totalCents: number;
+}
+
+interface OrderSummaryRow {
+  order_count: number;
+  total_cents: string;
+}
 
 interface OrderPageRow extends OrderRow {
   cursor_created_at: string;
@@ -91,7 +121,15 @@ export class OrdersService {
     const rows = await queryRowsOnce<OrderPageRow>(
       this.dataSource,
       LIST_ORDERS_SQL,
-      [userFilter, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1],
+      [
+        userFilter,
+        cursor?.createdAt ?? null,
+        cursor?.id ?? null,
+        limit + 1,
+        null,
+        null,
+        null,
+      ],
     );
     const page = rows.slice(0, limit);
     const itemsByOrder = await this.loadItems(page.map((row) => row.id));
@@ -117,6 +155,48 @@ export class OrdersService {
     }
     const itemsByOrder = await this.loadItems([row.id]);
     return new OrderResponse(row, itemsByOrder.get(row.id) ?? []);
+  }
+
+  /** The user's own newest orders, optionally within local days. Used by the chat assistant. */
+  async listOwn(
+    user: AuthUser,
+    limit: number,
+    range: OrderDateRange,
+  ): Promise<OrderResponse[]> {
+    const rows = await queryRowsOnce<OrderPageRow>(
+      this.dataSource,
+      LIST_ORDERS_SQL,
+      [
+        user.id,
+        null,
+        null,
+        limit,
+        range.from ?? null,
+        range.to ?? null,
+        range.timeZone,
+      ],
+    );
+    const itemsByOrder = await this.loadItems(rows.map((row) => row.id));
+    return rows.map(
+      (row) => new OrderResponse(row, itemsByOrder.get(row.id) ?? []),
+    );
+  }
+
+  /** Count and total of the user's own orders over whole local days, in one query. */
+  async summarize(
+    user: AuthUser,
+    range: Required<OrderDateRange>,
+  ): Promise<OrderSummary> {
+    const [row] = await queryRowsOnce<OrderSummaryRow>(
+      this.dataSource,
+      SUMMARIZE_ORDERS_SQL,
+      [user.id, range.from, range.to, range.timeZone],
+    );
+    return {
+      orderCount: row?.order_count ?? 0,
+      // Exact as a JS number: far below 2^53 for any real history.
+      totalCents: Number(row?.total_cents ?? 0),
+    };
   }
 
   private async loadItems(

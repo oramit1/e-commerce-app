@@ -5,17 +5,17 @@
 
 ## Current focus
 - **Project:** AI shopping assistant (architecture.md §4.2)
-- **Current feature:** F6 — implemented, waiting for approval to merge
-- **Branch:** `feature/f6-proposals` (pushed)
-- **Spec:** `context/features/f6-proposals.md`
-- **Next action:** after approval, merge into `dev` (--no-ff), rerun all tests on `dev`, push, delete the branch; then F7
+- **Current feature:** F7 — implemented, waiting for approval to merge
+- **Branch:** `feature/f7-chat-assistant` (pushed)
+- **Spec:** `context/features/f7-chat-assistant.md`
+- **Next action:** after approval, merge into `dev` (--no-ff), rerun all tests on `dev`, push, delete the branch. The manual Gemini check (5 prompts) runs only when the user asks. Then F8 (chat UI).
 
 ## Roadmap
 | # | Feature | Scope | Status |
 |---|---|---|---|
 | F0–F5 | Shop: setup, auth, products, orders, web customer, web admin | api + web | ✅ Done (merged into `dev`) |
-| F6 | Order proposals | api: migration, `ProposalsService`, `propose`, `POST /order-proposals/:id/confirm` + `cancel`, X1–X12 | 🟢 Done on branch, awaiting merge approval |
-| F7 | Chat assistant | api: `POST /chat`, `LlmClient` (Gemini + Mock), tools, ports, system prompt, rate limit, S1–S17, L1–L7 | ⬜ Not started |
+| F6 | Order proposals | api: migration, `ProposalsService`, `propose`, `POST /order-proposals/:id/confirm` + `cancel`, X1–X12 | ✅ Done (merged into `dev`) |
+| F7 | Chat assistant | api: `POST /chat`, `LlmClient` (Gemini + Mock), tools, ports, system prompt, rate limit, S1–S17, L1–L7 | 🟢 Done on branch, awaiting merge approval |
 | F8 | Chat UI | web: floating button, panel, product cards, proposal card, UC1–UC9 | ⬜ Not started |
 | F9 | Streaming (optional) | api + web: stream reply tokens and tool-step events | ⬜ Optional |
 
@@ -37,6 +37,12 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 | 2026-12-21 | One stock UPDATE for cart orders and confirm: `AND ($3::int IS NULL OR price_cents = $3::int)` in `modules/orders/order-placement.ts` | No second copy of the stock logic; `$3` is NULL for `POST /orders` |
 | 2026-12-21 | `ProposalsService.create` validates with `PlaceOrderDto` (class-validator) | Same limits as orders, one definition |
 | 2026-12-21 | Proposal warnings only while `OPEN`; text "Only N left of <name>" even when N = 0 | A cancelled/confirmed proposal can't be bought; spec wording |
+| 2026-12-21 | Gemini `providerData` = the model's whole `candidates[0].content`, replayed unchanged | Gemini 3 thought signatures must go back as-is; this is what the SDK's own loop does |
+| 2026-12-21 | No `retryOptions` on the Gemini client | Without it the SDK makes exactly one attempt: our 15 s deadline holds and 429s don't burn quota |
+| 2026-12-21 | Deadline = abort signal + `Promise.race` in `ChatService.generate` | Holds even if a client ignores the signal |
+| 2026-12-21 | `CatalogPort.getById(user, productId)` (spec had no user) | Reuses `ProductsService.getById` visibility rules instead of a second lookup |
+| 2026-12-21 | Order dates for the assistant are whole Israel-time days, converted in SQL (`::timestamp AT TIME ZONE`) | DST-correct; the model never converts time zones; `createdAt` sent as local "YYYY-MM-DD HH:mm" |
+| 2026-12-21 | Every e2e app overrides `LLM_CLIENT` with a `MockLlmClient` (`test/support/create-test-app.ts`) | No e2e test can reach Gemini, whatever `.env` says |
 | 2026-12-21 | Money strings via `common/money/format-cents.ts` (`en-US`, ILS → "₪1,234.50") | One deterministic formatter for the API (F7 tools use it too) |
 
 ## Notes for the next agent (gotchas)
@@ -49,6 +55,11 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - In the stock UPDATE, `$3` must stay in the SQL even when unused: Postgres can't infer the type of a parameter that appears nowhere.
 - F7: create proposals through `ProposalsService.create(user, items)` (exported by `ProposalsModule`). It throws `ValidationError`, `ProductNotFoundError`, `ProductUnavailableError`; turn them into tool error results.
 - e2e for proposals: create them via `app.get(ProposalsService)`; there is no HTTP create endpoint.
+- **@google/genai 3.12 quirks:** tools go in `config.tools[{ functionDeclarations }]` with `parametersJsonSchema` (not `parameters`); `systemInstruction` and `abortSignal` go in `config`; function results are one `{ role: 'user', parts: [{ functionResponse: { id?, name, response } }] }`; errors are `ApiError` with `.status`; retries only if `httpOptions.retryOptions` is set; automatic function calling only with callable tools (we pass plain declarations). Docs at ai.google.dev now redirect to aistudio.google.com and mostly describe the newer Interactions API; the installed `.d.ts` was the reliable source.
+- npm blocks `protobufjs`'s postinstall script (an `@google/genai` dependency); the SDK works without it. Don't approve install scripts without asking.
+- `npm run lint` exits 0 even with warnings: check its output (`grep -c warning`), not just the exit code.
+- `LLM_PROVIDER=mock` with no script answers a fixed "mock mode" text: F8 can be built without Gemini quota.
+- Chat e2e: one shared `MockLlmClient`, `reset()` in `beforeEach`, then `enqueue(...)` the script; assert what the model received via `llm.requests`.
 
 ## Open questions
 - (none yet)
@@ -60,11 +71,15 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - `POST /orders` (cart checkout) has no idempotency key; only the UI disables the button.
 - `shop_test` is never truncated between runs.
 - Global rate limiting and token streaming not implemented.
+- Chat search is a plain name `ILIKE` substring: multi-word queries that aren't a substring of the name find nothing (the prompt asks for 1–2 keywords).
+- If the model fails after `propose_order` ran in an earlier round, the request is a 503 and the open proposal simply expires (10 min).
+- The manual Gemini check (spec: 5 prompts) has not been run yet; it needs the user's go-ahead (quota).
 
 ## Done
-- F0–F5: see `git log` on `dev`.
+- F0–F6: see `git log` on `dev`.
 
 ## Session log
 | Date | Feature | Summary |
 |---|---|---|
+| 2026-12-21 | F7 | F7 built: config, LlmClient (Gemini + Mock), ports, 6 tools, loop, prompt, rate limit; 216 unit + 102 e2e pass; fail-proofs for S6 and the user-id privacy test done |
 | 2026-12-21 | F5, F6 | F5 merged into `dev`. F6 built: migration, `ProposalsService.create`, confirm/cancel, shared order placement; 107 unit + 81 e2e pass; fail-proofs for X2 and X4 done |

@@ -157,6 +157,27 @@ export class PriceChangedError extends AppError {
   }
 }
 
+export class ChatRateLimitedError extends AppError {
+  readonly code = ErrorCode.CHAT_RATE_LIMITED;
+  readonly httpStatus = HttpStatus.TOO_MANY_REQUESTS;
+
+  constructor(retryAfterSeconds: number) {
+    super('Too many messages, please wait a moment', { retryAfterSeconds });
+  }
+}
+
+/** The LLM failed (timeout, quota, outage, safety block). The rest of the API is unaffected. */
+export class ChatUnavailableError extends AppError {
+  readonly code = ErrorCode.CHAT_UNAVAILABLE;
+  readonly httpStatus = HttpStatus.SERVICE_UNAVAILABLE;
+
+  constructor(
+    message = 'The assistant is unavailable right now, please try again in a moment',
+  ) {
+    super(message);
+  }
+}
+
 export class ServiceBusyError extends AppError {
   readonly code = ErrorCode.SERVICE_BUSY;
   readonly httpStatus = HttpStatus.SERVICE_UNAVAILABLE;

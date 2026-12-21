@@ -179,7 +179,7 @@ describe('Order proposals (e2e)', () => {
         Array.from({ length: 10 }, () => confirm(customer.token, proposal.id)),
       );
 
-      const statuses = responses.map((res) => res.status).sort();
+      const statuses = responses.map((res) => res.status).sort((a, b) => a - b);
       expect(statuses).toEqual([
         200, 200, 200, 200, 200, 200, 200, 200, 200, 201,
       ]);
@@ -287,7 +287,9 @@ describe('Order proposals (e2e)', () => {
         confirm(bob.token, bobProposal.id),
       ]);
 
-      expect(responses.map((res) => res.status).sort()).toEqual([201, 409]);
+      expect(responses.map((res) => res.status).sort((a, b) => a - b)).toEqual([
+        201, 409,
+      ]);
       const loser = responses.find((res) => res.status === 409);
       expect(errorOf(loser as request.Response)).toMatchObject({
         code: 'INSUFFICIENT_STOCK',
@@ -366,11 +368,16 @@ describe('Order proposals (e2e)', () => {
       const second = await cancel(customer.token, proposal.id).expect(200);
       const confirmed = await confirm(customer.token, proposal.id).expect(409);
 
+      // The service returns a class instance; compare its JSON, as the client receives it.
+      const asJson = JSON.parse(JSON.stringify(proposal)) as Record<
+        string,
+        unknown
+      >;
       expect(first.body).toEqual({
-        ...proposal,
+        ...asJson,
         status: ProposalStatus.CANCELLED,
         warnings: [],
-      } satisfies ProposalResponse);
+      });
       expect(second.body).toEqual(first.body);
       expect(errorOf(confirmed).code).toBe('PROPOSAL_CANCELLED');
       expect(await stockOf(productId)).toBe(5);
