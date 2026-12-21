@@ -16,6 +16,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { RouterLink } from '@angular/router';
 import { MoneyPipe } from '../../shared/money.pipe';
 import { ChatStore, type ProposalView } from './chat.store';
+import { CHAT_TYPOGRAPHY } from './chat-typography';
 
 const TICK_MS = 5_000;
 const MS_PER_MINUTE = 60_000;
@@ -135,93 +136,100 @@ export function expiryHint(expiresAt: string, now: number): string {
       }
     </section>
   `,
-  styles: `
-    .proposal {
-      border: 1px solid var(--app-color-outline);
-      border-radius: var(--app-radius-card);
-      background: var(--mat-sys-surface-container-lowest);
-      color: var(--app-color-on-surface);
-    }
-    .muted {
-      background: var(--mat-sys-surface-container-low);
-      color: var(--app-color-on-surface-muted);
-    }
-    .title-icon {
-      color: var(--app-color-primary);
-    }
-    .items {
-      width: 100%;
-      border-collapse: collapse;
-    }
-    .items th,
-    .items td {
-      padding: var(--app-space-1) var(--app-space-1);
-      vertical-align: top;
-    }
-    .items thead th {
-      color: var(--app-color-on-surface-muted);
-      font-weight: 500;
-      border-bottom: 1px solid var(--app-color-outline);
-    }
-    .items tfoot th,
-    .items tfoot td {
-      border-top: 1px solid var(--app-color-outline);
-      font-weight: 700;
-    }
-    .name {
-      overflow-wrap: anywhere;
-    }
-    .nowrap {
-      white-space: nowrap;
-    }
-    .status {
-      padding: var(--app-space-1) var(--app-space-2);
-      border-radius: var(--app-radius-full);
-      background: var(--mat-sys-secondary-container);
-      color: var(--mat-sys-on-secondary-container);
-      white-space: nowrap;
-    }
-    .status-confirmed {
-      background: var(--mat-sys-primary-container);
-      color: var(--mat-sys-on-primary-container);
-    }
-    .status-failed {
-      background: var(--mat-sys-error-container);
-      color: var(--mat-sys-on-error-container);
-    }
-    .status-cancelled,
-    .status-expired {
-      background: var(--mat-sys-surface-container-highest);
-      color: var(--app-color-on-surface-muted);
-    }
-    .warning {
-      color: var(--app-badge-low-fg);
-      background: var(--app-badge-low-bg);
-      padding: var(--app-space-2);
-      border-radius: var(--app-radius-sm);
-    }
-    .warning mat-icon,
-    .outcome mat-icon {
-      flex-shrink: 0;
-    }
-    .success {
-      color: var(--app-color-on-surface);
-    }
-    .success mat-icon {
-      color: var(--app-color-success);
-    }
-    .failure {
-      color: var(--app-color-error);
-    }
-    .hint {
-      color: var(--app-color-on-surface-muted);
-    }
-    mat-spinner {
-      display: inline-block;
-      margin-inline-end: var(--app-space-2);
-      vertical-align: middle;
-    }
-  `,
+  styles: [
+    CHAT_TYPOGRAPHY,
+    `
+      .proposal {
+        border: 1px solid var(--app-color-outline);
+        border-radius: var(--app-radius-card);
+        background: var(--mat-sys-surface-container-lowest);
+        color: var(--app-color-on-surface);
+      }
+      .muted {
+        background: var(--mat-sys-surface-container-low);
+        color: var(--app-color-on-surface-muted);
+      }
+      .title-icon {
+        color: var(--app-color-primary);
+      }
+      .items {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      .items th,
+      .items td {
+        padding: var(--app-space-1) var(--app-space-1);
+        vertical-align: top;
+      }
+      .items thead th {
+        color: var(--app-color-on-surface-muted);
+        font-weight: 500;
+        border-bottom: 1px solid var(--app-color-outline);
+      }
+      .items tfoot th,
+      .items tfoot td {
+        border-top: 1px solid var(--app-color-outline);
+        font-weight: 700;
+      }
+      .name {
+        overflow-wrap: anywhere;
+      }
+      .nowrap {
+        white-space: nowrap;
+      }
+      .status {
+        padding: var(--app-space-1) var(--app-space-2);
+        border-radius: var(--app-radius-full);
+        background: var(--mat-sys-secondary-container);
+        color: var(--mat-sys-on-secondary-container);
+        white-space: nowrap;
+      }
+      .status-confirmed {
+        background: var(--mat-sys-primary-container);
+        color: var(--mat-sys-on-primary-container);
+      }
+      .status-failed {
+        background: var(--mat-sys-error-container);
+        color: var(--mat-sys-on-error-container);
+      }
+      .status-cancelled,
+      .status-expired {
+        background: var(--mat-sys-surface-container-highest);
+        color: var(--app-color-on-surface-muted);
+      }
+      .warning {
+        color: var(--app-badge-low-fg);
+        background: var(--app-badge-low-bg);
+        padding: var(--app-space-2);
+        border-radius: var(--app-radius-sm);
+      }
+      .warning mat-icon,
+      .outcome mat-icon {
+        flex-shrink: 0;
+      }
+      .success {
+        color: var(--app-color-on-surface);
+      }
+      .success a {
+        color: var(--app-color-primary);
+        font-weight: 500;
+      }
+      .success mat-icon {
+        color: var(--app-color-success);
+      }
+      .failure {
+        color: var(--app-color-error);
+      }
+      .hint {
+        color: var(--app-color-on-surface-muted);
+      }
+      mat-spinner {
+        display: inline-block;
+        margin-inline-end: var(--app-space-2);
+        vertical-align: middle;
+      }
+    `,
+  ],
 })
 export class ProposalCard {
   readonly messageId = input.required<string>();

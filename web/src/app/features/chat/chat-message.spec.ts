@@ -41,7 +41,10 @@ describe('ChatMessageView', () => {
     expect(bubble.querySelector('b')).toBeNull();
     expect(bubble.querySelector('img')).toBeNull();
     expect(bubble.textContent).toContain('<b>hi</b>');
-    expect(bubble.getAttribute('dir')).toBe('auto');
+    expect(bubble.querySelector('.text')!.textContent).toBe(
+      '<b>hi</b><img src=x onerror=alert(1)>',
+    );
+    expect(bubble.querySelector('.text')!.getAttribute('dir')).toBe('auto');
   });
 
   it('shows Retry only on a retryable error', () => {

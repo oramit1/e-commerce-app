@@ -6,6 +6,7 @@ import type { ChatProduct, Product } from '../../core/api/api.models';
 import { MoneyPipe } from '../../shared/money.pipe';
 import { StockBadge } from '../../shared/ui/stock-badge';
 import { CartService } from '../cart/cart.service';
+import { CHAT_TYPOGRAPHY } from './chat-typography';
 
 const SNACKBAR_MS = 2500;
 export const MAX_CHAT_PRODUCTS = 10;
@@ -51,19 +52,22 @@ export function toCartProduct(product: ChatProduct): Product {
       </button>
     </article>
   `,
-  styles: `
-    .product {
-      border: 1px solid var(--app-color-outline);
-      border-radius: var(--app-radius-md);
-      background: var(--app-color-surface);
-    }
-    .name {
-      overflow-wrap: anywhere;
-    }
-    .price {
-      font-weight: 600;
-    }
-  `,
+  styles: [
+    CHAT_TYPOGRAPHY,
+    `
+      .product {
+        border: 1px solid var(--app-color-outline);
+        border-radius: var(--app-radius-md);
+        background: var(--app-color-surface);
+      }
+      .name {
+        overflow-wrap: anywhere;
+      }
+      .price {
+        font-weight: 600;
+      }
+    `,
+  ],
 })
 export class ChatProductCard {
   readonly product = input.required<ChatProduct>();

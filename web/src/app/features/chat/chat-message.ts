@@ -13,6 +13,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { ChatProductList } from './chat-product-card';
 import { ChatStore, type ChatMessage } from './chat.store';
 import { ProposalCard } from './proposal-card';
+import { CHAT_TYPOGRAPHY } from './chat-typography';
 
 const MS_PER_SECOND = 1000;
 
@@ -27,13 +28,14 @@ const MS_PER_SECOND = 1000;
   template: `
     @let m = message();
     <div class="flex flex-col gap-2" [class.items-end]="m.role === 'user'">
-      <p class="bubble mat-font-body-md m-0" [class]="'bubble bubble-' + m.role" dir="auto">
+      <div class="bubble mat-font-body-md" [class]="'bubble bubble-' + m.role">
         @if (m.role === 'error') {
           <mat-icon class="error-icon" aria-hidden="true">error</mat-icon>
           <span class="visually-hidden">Error: </span>
         }
-        {{ m.role === 'error' ? errorText() : m.text }}
-      </p>
+        <!-- No whitespace inside the span: pre-wrap would show it. -->
+        <span class="text" dir="auto">{{ m.role === 'error' ? errorText() : m.text }}</span>
+      </div>
 
       @if (m.role === 'error' && retryable()) {
         <button
@@ -62,46 +64,51 @@ const MS_PER_SECOND = 1000;
       }
     </div>
   `,
-  styles: `
-    .bubble {
-      max-width: 85%;
-      padding: var(--app-space-2) var(--app-space-3);
-      border-radius: var(--app-radius-lg);
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-    }
-    .bubble-user {
-      background: var(--app-color-primary);
-      color: var(--app-color-on-primary);
-      border-end-end-radius: var(--app-radius-sm);
-    }
-    .bubble-assistant {
-      align-self: flex-start;
-      background: var(--app-color-surface-container);
-      color: var(--app-color-on-surface);
-      border-end-start-radius: var(--app-radius-sm);
-    }
-    .bubble-error {
-      align-self: flex-start;
-      display: flex;
-      gap: var(--app-space-2);
-      align-items: flex-start;
-      background: var(--mat-sys-error-container);
-      color: var(--mat-sys-on-error-container);
-      border-end-start-radius: var(--app-radius-sm);
-    }
-    .error-icon {
-      flex-shrink: 0;
-    }
-    .visually-hidden {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-  `,
+  styles: [
+    CHAT_TYPOGRAPHY,
+    `
+      .bubble {
+        max-width: 85%;
+        padding: var(--app-space-2) var(--app-space-3);
+        border-radius: var(--app-radius-lg);
+        overflow-wrap: anywhere;
+      }
+      .text {
+        white-space: pre-wrap;
+      }
+      .bubble-user {
+        background: var(--app-color-primary);
+        color: var(--app-color-on-primary);
+        border-end-end-radius: var(--app-radius-sm);
+      }
+      .bubble-assistant {
+        align-self: flex-start;
+        background: var(--app-color-surface-container);
+        color: var(--app-color-on-surface);
+        border-end-start-radius: var(--app-radius-sm);
+      }
+      .bubble-error {
+        align-self: flex-start;
+        display: flex;
+        gap: var(--app-space-2);
+        align-items: flex-start;
+        background: var(--mat-sys-error-container);
+        color: var(--mat-sys-on-error-container);
+        border-end-start-radius: var(--app-radius-sm);
+      }
+      .error-icon {
+        flex-shrink: 0;
+      }
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+    `,
+  ],
 })
 export class ChatMessageView {
   readonly message = input.required<ChatMessage>();
