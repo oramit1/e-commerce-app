@@ -3,9 +3,10 @@ import type { AuthUser } from '../../common/auth/auth-user.js';
 import { ChatUnavailableError } from '../../common/errors/app-error.js';
 import type { ProposalResponse } from '../proposals/dto/proposal.response.js';
 import {
+  CHAT_TIMEOUTS,
   FALLBACK_REPLY,
-  LLM_TIMEOUT_MS,
   MAX_HISTORY_MESSAGES,
+  type ChatTimeouts,
   MAX_PRODUCTS_IN_REPLY,
   MAX_TOOL_CALLS_PER_ROUND,
   MAX_TOOL_ROUNDS,
@@ -24,10 +25,12 @@ import {
   type ToolResultMessage,
 } from './llm/llm-client.js';
 import {
+  ChatTurnBudgetError,
   LlmBlockedError,
   LlmError,
   LlmRateLimitedError,
   LlmTimeoutError,
+  LlmUnavailableError,
 } from './llm/llm-errors.js';
 import {
   buildSystemPrompt,
@@ -44,6 +47,8 @@ export const SECOND_PROPOSAL_ERROR =
 class Turn {
   rounds = 0;
   tokens = 0;
+  /** Duration of each model call, in order. */
+  readonly roundMs: number[] = [];
   readonly toolNames: string[] = [];
   products: ChatProduct[] = [];
   proposal: ProposalResponse | undefined;
@@ -71,6 +76,7 @@ export class ChatService {
     @Inject(LLM_CLIENT) private readonly llm: LlmClient,
     private readonly tools: ToolRegistry,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(CHAT_TIMEOUTS) private readonly timeouts: ChatTimeouts,
   ) {}
 
   async reply(
@@ -78,15 +84,18 @@ export class ChatService {
     messages: readonly ChatMessageDto[],
   ): Promise<ChatResponse> {
     const startedAt = this.clock.now();
+    const deadline = startedAt + this.timeouts.turnBudgetMs;
     const turn = new Turn();
     let outcome = 'fallback';
+    let httpStatus: number | undefined;
     try {
-      const response = await this.runLoop(user, messages, turn);
+      const response = await this.runLoop(user, messages, turn, deadline);
       outcome = response.reply === FALLBACK_REPLY ? 'fallback' : 'reply';
       return response;
     } catch (error) {
       if (error instanceof LlmError) {
         outcome = `llm_error:${error.name}`;
+        if (error instanceof LlmUnavailableError) httpStatus = error.status;
         throw new ChatUnavailableError(friendlyMessage(error));
       }
       outcome = 'error';
@@ -94,8 +103,10 @@ export class ChatService {
     } finally {
       // Metadata only: never message content or tool data (L7).
       this.logger.log(
-        `chat userId=${user.id} rounds=${turn.rounds} tools=${turn.toolNames.join(',') || '-'} ` +
-          `tokens=${turn.tokens} durationMs=${this.clock.now() - startedAt} outcome=${outcome}`,
+        `chat userId=${user.id} rounds=${turn.rounds} roundMs=${turn.roundMs.join(',') || '-'} ` +
+          `tools=${turn.toolNames.join(',') || '-'} tokens=${turn.tokens} ` +
+          `durationMs=${this.clock.now() - startedAt} outcome=${outcome}` +
+          (httpStatus === undefined ? '' : ` httpStatus=${httpStatus}`),
       );
     }
   }
@@ -104,6 +115,7 @@ export class ChatService {
     user: AuthUser,
     messages: readonly ChatMessageDto[],
     turn: Turn,
+    deadline: number,
   ): Promise<ChatResponse> {
     // Only text from the client; tool calls exist only inside this request (S8).
     const history: LlmMessage[] = messages
@@ -118,10 +130,18 @@ export class ChatService {
 
     for (let round = 1; round <= MAX_TOOL_ROUNDS; round += 1) {
       turn.rounds = round;
-      const result = await this.generate({ system, messages: history, tools });
+      const roundStartedAt = this.clock.now();
+      const result = await this.generate(
+        { system, messages: history, tools },
+        deadline,
+      ).finally(() => turn.roundMs.push(this.clock.now() - roundStartedAt));
       turn.tokens += result.usage.totalTokens;
       if (result.type === 'text') {
         return toResponse(result.text, turn);
+      }
+      // Out of time: no further tools (and so no proposal) once the budget is spent.
+      if (this.clock.now() >= deadline) {
+        throw new ChatTurnBudgetError();
       }
       const results = await this.runCalls(result.calls, user, turn);
       history.push(
@@ -137,22 +157,35 @@ export class ChatService {
   }
 
   /**
-   * One model call with its own deadline. The race makes the deadline hold even if a client
-   * ignores the abort signal.
+   * One model call. Its deadline is the call timeout or what is left of the turn budget,
+   * whichever comes first. The race makes it hold even if a client ignores the abort signal.
    */
-  private async generate(request: LlmRequest): Promise<LlmResult> {
+  private async generate(
+    request: LlmRequest,
+    turnDeadline: number,
+  ): Promise<LlmResult> {
+    const remainingMs = turnDeadline - this.clock.now();
+    if (remainingMs <= 0) {
+      throw new ChatTurnBudgetError();
+    }
+    const budgetLimited = remainingMs < this.timeouts.callTimeoutMs;
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new LlmTimeoutError());
-      }, LLM_TIMEOUT_MS);
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => {
+          controller.abort();
+          reject(
+            budgetLimited ? new ChatTurnBudgetError() : new LlmTimeoutError(),
+          );
+        },
+        Math.min(remainingMs, this.timeouts.callTimeoutMs),
+      );
     });
     try {
       return await Promise.race([
         this.llm.generate(request, controller.signal),
-        deadline,
+        timeout,
       ]);
     } finally {
       clearTimeout(timer);
@@ -209,7 +242,10 @@ function toResponse(reply: string, turn: Turn): ChatResponse {
 
 /** Shown to the customer; the technical reason goes only to the logs. */
 function friendlyMessage(error: LlmError): string {
-  if (error instanceof LlmTimeoutError) {
+  if (
+    error instanceof LlmTimeoutError ||
+    error instanceof ChatTurnBudgetError
+  ) {
     return 'The assistant took too long to answer. Please try again.';
   }
   if (error instanceof LlmRateLimitedError) {

@@ -8,8 +8,8 @@ import { ProposalStatus } from '../proposals/entities/proposal-status.enum.js';
 import { UserRole } from '../users/entities/user-role.enum.js';
 import {
   FALLBACK_REPLY,
-  LLM_TIMEOUT_MS,
   MAX_TOOL_ROUNDS,
+  type ChatTimeouts,
 } from './chat.constants.js';
 import {
   ChatService,
@@ -92,7 +92,14 @@ const calls = (
 });
 const ask = (content: string): ChatMessageDto[] => [{ role: 'user', content }];
 
-function setup(script: (LlmResult | Error)[], llm?: LlmClient) {
+const TIMEOUTS: ChatTimeouts = { callTimeoutMs: 30_000, turnBudgetMs: 60_000 };
+
+function setup(
+  script: (LlmResult | Error)[],
+  llm?: LlmClient,
+  clock: { now(): number } = { now: () => NOW },
+  timeouts: ChatTimeouts = TIMEOUTS,
+) {
   const mock = new MockLlmClient(script);
   const catalog = {
     search: vi
@@ -117,7 +124,8 @@ function setup(script: (LlmResult | Error)[], llm?: LlmClient) {
   const service = new ChatService(
     llm ?? mock,
     new ToolRegistry(catalog, orders, proposals),
-    { now: () => NOW },
+    clock,
+    timeouts,
   );
   return { service, mock, catalog, orders, proposals };
 }
@@ -321,6 +329,7 @@ describe('ChatService.reply', () => {
     expect(line).toContain('rounds=2');
     expect(line).toContain('tools=search_products');
     expect(line).toContain('tokens=30');
+    expect(line).toContain('roundMs=0,0');
     expect(line).toContain('outcome=reply');
     expect(line).not.toContain('secret');
     expect(line).not.toContain('mug');
@@ -338,6 +347,77 @@ describe('ChatService.reply', () => {
     );
   });
 
+  it('logs the provider HTTP status when there is one', async () => {
+    const { service } = setup([new LlmUnavailableError(503)]);
+    await expect(service.reply(user, ask('x'))).rejects.toThrow(
+      ChatUnavailableError,
+    );
+    const line = String(logs.mock.calls[0]?.[0]);
+    expect(line).toContain('outcome=llm_error:LlmUnavailableError');
+    expect(line).toContain('httpStatus=503');
+  });
+
+  it('stops the loop once the turn budget is spent: no further tools run', async () => {
+    // Each model call "takes" 40 s on the clock; the budget is 60 s.
+    let now = NOW;
+    const search = { name: 'search_products', args: { query: 'mug' } };
+    const slow: LlmClient = {
+      generate: () => {
+        now += 40_000;
+        return Promise.resolve(calls(search));
+      },
+    };
+    const { service, catalog } = setup([], slow, { now: () => now });
+
+    await expect(service.reply(user, ask('mugs'))).rejects.toThrow(
+      ChatUnavailableError,
+    );
+    // Round 1 (0–40 s) ran its tool; round 2 ended at 80 s, past the budget, so its tool didn't run.
+    expect(catalog.search).toHaveBeenCalledTimes(1);
+    const line = String(logs.mock.calls[0]?.[0]);
+    expect(line).toContain('rounds=2');
+    expect(line).toContain('roundMs=40000,40000');
+    expect(line).toContain('outcome=llm_error:ChatTurnBudgetError');
+  });
+
+  it('caps a model call at what is left of the turn budget', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const search = { name: 'search_products', args: { query: 'mug' } };
+    let generated = 0;
+    // Round 1 takes 25 s. Round 2 hangs: with a 45 s budget only 20 s are left, which is less
+    // than the 30 s call timeout, so the call is cut at 45 s as a budget error.
+    const slow: LlmClient = {
+      generate: () => {
+        generated += 1;
+        return generated === 1
+          ? new Promise((resolve) =>
+              setTimeout(() => resolve(calls(search)), 25_000),
+            )
+          : new Promise<LlmResult>(() => undefined);
+      },
+    };
+    const { service } = setup(
+      [],
+      slow,
+      { now: () => Date.now() },
+      {
+        callTimeoutMs: 30_000,
+        turnBudgetMs: 45_000,
+      },
+    );
+
+    const reply = service.reply(user, ask('mugs'));
+    const assertion = expect(reply).rejects.toThrow(ChatUnavailableError);
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(logs).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await assertion;
+    const line = String(logs.mock.calls[0]?.[0]);
+    expect(line).toContain('roundMs=25000,20000');
+    expect(line).toContain('outcome=llm_error:ChatTurnBudgetError');
+  });
+
   it('enforces the deadline even if the client ignores the abort signal (L4)', async () => {
     vi.useFakeTimers();
     let receivedSignal: AbortSignal | undefined;
@@ -351,7 +431,7 @@ describe('ChatService.reply', () => {
 
     const reply = service.reply(user, ask('x'));
     const assertion = expect(reply).rejects.toThrow(ChatUnavailableError);
-    await vi.advanceTimersByTimeAsync(LLM_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(TIMEOUTS.callTimeoutMs);
     await assertion;
     expect(receivedSignal?.aborted).toBe(true);
   });

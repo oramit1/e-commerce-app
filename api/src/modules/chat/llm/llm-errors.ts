@@ -6,10 +6,17 @@ export abstract class LlmError extends Error {
   }
 }
 
-/** Our own deadline (LLM_TIMEOUT_MS) passed and the request was aborted. */
+/** One model call passed LLM_CALL_TIMEOUT_MS and was aborted. */
 export class LlmTimeoutError extends LlmError {
   constructor() {
     super('The model did not answer in time');
+  }
+}
+
+/** The whole /chat turn used up CHAT_TURN_BUDGET_MS; the loop stops, no further tools run. */
+export class ChatTurnBudgetError extends LlmError {
+  constructor() {
+    super('The chat turn ran out of time');
   }
 }
 

@@ -5,6 +5,7 @@ import type { AppConfig } from '../../config/configuration.js';
 import { OrdersModule } from '../orders/orders.module.js';
 import { ProductsModule } from '../products/products.module.js';
 import { ProposalsModule } from '../proposals/proposals.module.js';
+import { CHAT_TIMEOUTS, type ChatTimeouts } from './chat.constants.js';
 import { ChatController } from './chat.controller.js';
 import { ChatService } from './chat.service.js';
 import { CLOCK, systemClock } from './clock.js';
@@ -30,6 +31,15 @@ import { ToolRegistry } from './tools/tool-registry.js';
     ToolRegistry,
     ChatRateLimiter,
     { provide: CLOCK, useValue: systemClock },
+    {
+      provide: CHAT_TIMEOUTS,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService): ChatTimeouts => {
+        const { callTimeoutMs, turnBudgetMs } =
+          config.getOrThrow<AppConfig>(APP_CONFIG).llm;
+        return { callTimeoutMs, turnBudgetMs };
+      },
+    },
     { provide: CATALOG_PORT, useClass: InProcessCatalogAdapter },
     { provide: ORDERS_PORT, useClass: InProcessOrdersAdapter },
     { provide: PROPOSALS_PORT, useClass: InProcessProposalsAdapter },
