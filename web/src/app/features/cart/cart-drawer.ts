@@ -142,6 +142,10 @@ const SNACKBAR_MS = 5000;
     </div>
   `,
   styles: `
+    :host {
+      display: block;
+      height: 100%;
+    }
     .cart-line {
       border-radius: var(--app-radius-card);
       border: 1px solid var(--app-color-outline);

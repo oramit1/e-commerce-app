@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
+import { BreakpointObserver } from '@angular/cdk/layout';
 import { MatBadgeModule } from '@angular/material/badge';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDividerModule } from '@angular/material/divider';
@@ -14,6 +15,9 @@ import { CartDrawer } from './features/cart/cart-drawer';
 import { CartService } from './features/cart/cart.service';
 
 export const APP_NAME = 'Stockwise';
+
+/** Material's toolbar is 56px tall below 600px wide and 64px above. */
+const NARROW_TOOLBAR_QUERY = '(max-width: 599.98px)';
 
 @Component({
   selector: 'app-root',
@@ -39,6 +43,14 @@ export class App {
   protected readonly auth = inject(AuthService);
   protected readonly cart = inject(CartService);
   private readonly router = inject(Router);
+
+  /** The cart drawer is fixed in the viewport, just below the sticky toolbar. */
+  protected readonly toolbarHeight = toSignal(
+    inject(BreakpointObserver)
+      .observe(NARROW_TOOLBAR_QUERY)
+      .pipe(map((state) => (state.matches ? 56 : 64))),
+    { initialValue: 64 },
+  );
 
   private readonly url = toSignal(
     this.router.events.pipe(

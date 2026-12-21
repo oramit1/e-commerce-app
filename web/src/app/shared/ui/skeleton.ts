@@ -6,10 +6,7 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (variant() === 'card') {
-      <div
-        class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-        aria-hidden="true"
-      >
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-hidden="true">
         @for (i of items(); track i) {
           <div class="skeleton-card flex flex-col gap-3 p-4">
             <div class="skeleton-block h-5 w-3/4"></div>
