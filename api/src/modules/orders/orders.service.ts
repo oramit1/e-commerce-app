@@ -1,16 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, type EntityManager, type QueryRunner } from 'typeorm';
+import { DataSource } from 'typeorm';
 import type { AuthUser } from '../../common/auth/auth-user.js';
-import { queryRows, queryRowsOnce } from '../../common/database/query-rows.js';
+import { queryRowsOnce } from '../../common/database/query-rows.js';
 import { withTransactionRetry } from '../../common/database/transaction-retry.js';
-import {
-  InsufficientStockError,
-  NotFoundError,
-  ProductNotFoundError,
-  ProductUnavailableError,
-  ValidationError,
-  type AppError,
-} from '../../common/errors/app-error.js';
+import { NotFoundError } from '../../common/errors/app-error.js';
 import {
   CURSOR_CREATED_AT_SQL,
   decodeCursor,
@@ -29,32 +22,13 @@ import {
   type OrderRow,
 } from './dto/order.response.js';
 import type { PlaceOrderDto } from './dto/place-order.dto.js';
-import { mergeAndSortItems, type OrderLineInput } from './order-items.js';
-import { ORDER_TOTAL_TOO_LARGE, PG_INTEGER_MAX } from './orders.constants.js';
-
-/**
- * The heart of the app. Under READ COMMITTED, if another transaction holds this row, the UPDATE
- * waits and then re-checks the WHERE against the newly committed row. The second buyer of the
- * last unit therefore sees stock = 0 and gets no row back. No SELECT ... FOR UPDATE needed.
- */
-const RESERVE_STOCK_SQL = `
-  UPDATE products
-  SET stock = stock - $2, updated_at = now()
-  WHERE id = $1 AND is_active = true AND stock >= $2
-  RETURNING id, name, price_cents`;
-
-/** Runs only after the transaction rolled back, to pick the error. It never decides a sale. */
-const PRODUCT_STATE_SQL = `SELECT is_active, stock FROM products WHERE id = $1`;
-
-const INSERT_ORDER_SQL = `
-  INSERT INTO orders (user_id, total_cents) VALUES ($1, $2)
-  RETURNING id, user_id, status, total_cents, created_at`;
-
-/** One statement for all lines; the SQL text is the same whatever the number of items. */
-const INSERT_ORDER_ITEMS_SQL = `
-  INSERT INTO order_items (order_id, product_id, quantity, unit_price_cents)
-  SELECT $1, product_id, quantity, unit_price_cents
-  FROM unnest($2::uuid[], $3::int[], $4::int[]) AS t(product_id, quantity, unit_price_cents)`;
+import { mergeAndSortItems } from './order-items.js';
+import {
+  StockReservationFailed,
+  explainReservationFailure,
+  reserveAndInsertOrder,
+  runnerOf,
+} from './order-placement.js';
 
 const LIST_ORDERS_SQL = `
   SELECT id, user_id, status, total_cents, created_at,
@@ -80,29 +54,8 @@ const ITEMS_FOR_ORDERS_SQL = `
 
 const ORDER_NOT_FOUND_MESSAGE = 'Order not found';
 
-interface ReservedRow {
-  id: string;
-  name: string;
-  price_cents: number;
-}
-
-interface ProductStateRow {
-  is_active: boolean;
-  stock: number;
-}
-
 interface OrderPageRow extends OrderRow {
   cursor_created_at: string;
-}
-
-/** Thrown inside the transaction to force a rollback; translated to a client error afterwards. */
-class StockReservationFailed extends Error {
-  constructor(
-    readonly productId: string,
-    readonly requested: number,
-  ) {
-    super(`Could not reserve ${requested} of product ${productId}`);
-  }
 }
 
 @Injectable()
@@ -114,12 +67,12 @@ export class OrdersService {
     try {
       return await withTransactionRetry(() =>
         this.dataSource.transaction((manager) =>
-          this.placeInTransaction(runnerOf(manager), user.id, lines),
+          reserveAndInsertOrder(runnerOf(manager), user.id, lines),
         ),
       );
     } catch (error) {
       if (error instanceof StockReservationFailed) {
-        throw await this.explainReservationFailure(error);
+        throw await explainReservationFailure(this.dataSource, error);
       }
       throw error;
     }
@@ -166,82 +119,6 @@ export class OrdersService {
     return new OrderResponse(row, itemsByOrder.get(row.id) ?? []);
   }
 
-  private async placeInTransaction(
-    runner: QueryRunner,
-    userId: string,
-    lines: readonly OrderLineInput[],
-  ): Promise<OrderResponse> {
-    const items: OrderItemRow[] = [];
-    for (const line of lines) {
-      const [reserved] = await queryRows<ReservedRow>(
-        runner,
-        RESERVE_STOCK_SQL,
-        [line.productId, line.quantity],
-      );
-      if (!reserved) {
-        throw new StockReservationFailed(line.productId, line.quantity);
-      }
-      items.push({
-        order_id: '',
-        product_id: reserved.id,
-        product_name: reserved.name,
-        quantity: line.quantity,
-        // The price comes from the row we just locked, never from the client (C8).
-        unit_price_cents: reserved.price_cents,
-      });
-    }
-
-    const totalCents = items.reduce(
-      (sum, item) => sum + item.quantity * item.unit_price_cents,
-      0,
-    );
-    if (totalCents > PG_INTEGER_MAX) {
-      throw new ValidationError([
-        { field: 'items', messages: [ORDER_TOTAL_TOO_LARGE] },
-      ]);
-    }
-
-    const [order] = await queryRows<OrderRow>(runner, INSERT_ORDER_SQL, [
-      userId,
-      totalCents,
-    ]);
-    if (!order) {
-      throw new Error('INSERT INTO orders returned no row');
-    }
-    await queryRows(runner, INSERT_ORDER_ITEMS_SQL, [
-      order.id,
-      items.map((item) => item.product_id),
-      items.map((item) => item.quantity),
-      items.map((item) => item.unit_price_cents),
-    ]);
-    return new OrderResponse(
-      order,
-      items.map((item) => ({ ...item, order_id: order.id })),
-    );
-  }
-
-  private async explainReservationFailure(
-    failure: StockReservationFailed,
-  ): Promise<AppError> {
-    const { productId, requested } = failure;
-    const [product] = await queryRowsOnce<ProductStateRow>(
-      this.dataSource,
-      PRODUCT_STATE_SQL,
-      [productId],
-    );
-    if (!product) {
-      return new ProductNotFoundError(productId);
-    }
-    if (!product.is_active) {
-      return new ProductUnavailableError(productId);
-    }
-    return new InsufficientStockError({
-      productId,
-      requested,
-      available: product.stock,
-    });
-  }
-
   private async loadItems(
     orderIds: string[],
   ): Promise<Map<string, OrderItemRow[]>> {
@@ -265,12 +142,4 @@ export class OrdersService {
 
 function isAdmin(user: AuthUser): boolean {
   return user.role === UserRole.ADMIN;
-}
-
-/** dataSource.transaction always provides a manager bound to the transaction's query runner. */
-function runnerOf(manager: EntityManager): QueryRunner {
-  if (!manager.queryRunner) {
-    throw new Error('Transaction manager has no query runner');
-  }
-  return manager.queryRunner;
 }
