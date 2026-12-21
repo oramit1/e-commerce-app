@@ -81,3 +81,45 @@ export class StockBelowZeroError extends AppError {
     super('Stock adjustment would make stock negative', { ...details });
   }
 }
+
+export class ProductNotFoundError extends AppError {
+  readonly code = ErrorCode.PRODUCT_NOT_FOUND;
+  readonly httpStatus = HttpStatus.NOT_FOUND;
+
+  constructor(productId: string) {
+    super('Product not found', { productId });
+  }
+}
+
+export class ProductUnavailableError extends AppError {
+  readonly code = ErrorCode.PRODUCT_UNAVAILABLE;
+  readonly httpStatus = HttpStatus.CONFLICT;
+
+  constructor(productId: string) {
+    super('Product is no longer available', { productId });
+  }
+}
+
+export interface InsufficientStockDetails {
+  productId: string;
+  requested: number;
+  available: number;
+}
+
+export class InsufficientStockError extends AppError {
+  readonly code = ErrorCode.INSUFFICIENT_STOCK;
+  readonly httpStatus = HttpStatus.CONFLICT;
+
+  constructor(details: InsufficientStockDetails) {
+    super('Not enough stock for this product', { ...details });
+  }
+}
+
+export class ServiceBusyError extends AppError {
+  readonly code = ErrorCode.SERVICE_BUSY;
+  readonly httpStatus = HttpStatus.SERVICE_UNAVAILABLE;
+
+  constructor() {
+    super('The service is busy, please try again');
+  }
+}
