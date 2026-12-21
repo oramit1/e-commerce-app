@@ -1,6 +1,10 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { validateEnv, type EnvVars } from './env.validation.js';
+import {
+  validateEnv,
+  type EnvVars,
+  type LlmProvider,
+} from './env.validation.js';
 
 /** The single .env lives at the repo root, shared with docker compose. */
 export const ROOT_ENV_FILE = resolve(import.meta.dirname, '../../../.env');
@@ -16,6 +20,8 @@ export interface AppConfig {
     poolMax: number;
   };
   jwt: { secret: string; expiresIn: string };
+  /** apiKey and model are set whenever provider is 'gemini' (enforced by env validation). */
+  llm: { provider: LlmProvider; apiKey?: string; model?: string };
 }
 
 export function toAppConfig(env: EnvVars): AppConfig {
@@ -30,6 +36,11 @@ export function toAppConfig(env: EnvVars): AppConfig {
       poolMax: env.DB_POOL_MAX,
     },
     jwt: { secret: env.JWT_SECRET, expiresIn: env.JWT_EXPIRES_IN },
+    llm: {
+      provider: env.LLM_PROVIDER,
+      apiKey: env.GEMINI_API_KEY,
+      model: env.GEMINI_MODEL,
+    },
   };
 }
 
