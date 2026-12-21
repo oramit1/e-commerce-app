@@ -5,6 +5,7 @@ import { AuthModule } from './modules/auth/auth.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
 import { ProductsModule } from './modules/products/products.module.js';
+import { ProposalsModule } from './modules/proposals/proposals.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 
 @Module({
@@ -15,6 +16,7 @@ import { UsersModule } from './modules/users/users.module.js';
     AuthModule,
     ProductsModule,
     OrdersModule,
+    ProposalsModule,
     HealthModule,
   ],
 })

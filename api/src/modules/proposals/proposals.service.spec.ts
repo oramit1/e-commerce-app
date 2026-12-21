@@ -1,10 +1,13 @@
 import type { DataSource } from 'typeorm';
 import type { AuthUser } from '../../common/auth/auth-user.js';
 import {
+  InsufficientStockError,
+  PriceChangedError,
   ProductNotFoundError,
   ProductUnavailableError,
   ValidationError,
 } from '../../common/errors/app-error.js';
+import type { OrdersService } from '../orders/orders.service.js';
 import { UserRole } from '../users/entities/user-role.enum.js';
 import { ProposalStatus } from './entities/proposal-status.enum.js';
 import { PROPOSAL_TTL_MINUTES } from './proposals.constants.js';
@@ -51,7 +54,10 @@ function serviceWith(products: unknown[]) {
     transaction: (work: (manager: unknown) => Promise<unknown>) =>
       work({ queryRunner: { query: txQuery } }),
   } as unknown as DataSource;
-  return { service: new ProposalsService(dataSource), txQuery };
+  return {
+    service: new ProposalsService(dataSource, {} as OrdersService),
+    txQuery,
+  };
 }
 
 describe('ProposalsService.create', () => {
@@ -197,6 +203,114 @@ describe('ProposalsService.create', () => {
         { productId: PROPOSAL_ID, quantity: 100 },
       ]),
     ).rejects.toThrow(ValidationError);
+    expect(txQuery).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ProposalsService.confirm', () => {
+  const ORDER_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const orderRow = {
+    id: ORDER_ID,
+    user_id: customer.id,
+    status: 'CREATED',
+    total_cents: 4990,
+    created_at: new Date(),
+  };
+
+  /** txResults answer the transaction's queries in order; stateRecords answer the read after it. */
+  function confirmServiceWith(
+    txResults: unknown[][],
+    stateRecords: unknown[] = [],
+  ) {
+    const txQuery = vi.fn();
+    for (const records of txResults) {
+      txQuery.mockResolvedValueOnce({ records });
+    }
+    const stateQuery = vi.fn().mockResolvedValue({ records: stateRecords });
+    const getById = vi.fn().mockResolvedValue({ id: ORDER_ID });
+    const dataSource = {
+      transaction: (work: (manager: unknown) => Promise<unknown>) =>
+        work({ queryRunner: { query: txQuery } }),
+      createQueryRunner: () => ({
+        query: stateQuery,
+        release: vi.fn().mockResolvedValue(undefined),
+      }),
+    } as unknown as DataSource;
+    const service = new ProposalsService(dataSource, {
+      getById,
+    } as unknown as OrdersService);
+    return { service, txQuery, getById };
+  }
+
+  const line = { product_id: A, quantity: 1, unit_price_cents: 4990 };
+
+  it('buys at the proposal price and marks the proposal confirmed (201)', async () => {
+    const { service, txQuery } = confirmServiceWith([
+      [{ id: PROPOSAL_ID }], // claim
+      [line], // proposal lines
+      [{ id: A, name: 'Mug a', price_cents: 4990 }], // reserve
+      [orderRow], // insert order
+      [], // insert order items
+      [], // finish confirm
+    ]);
+
+    const result = await service.confirm(PROPOSAL_ID, customer);
+
+    expect(result.created).toBe(true);
+    expect(result.order.id).toBe(ORDER_ID);
+    // The stock UPDATE carries the proposal price as its expected price.
+    expect(txQuery.mock.calls[2]?.[1]).toEqual([A, 1, 4990]);
+    expect(txQuery.mock.calls[5]?.[1]).toEqual([PROPOSAL_ID, ORDER_ID]);
+  });
+
+  it('answers PRICE_CHANGED after a failed item update and never finishes the confirm', async () => {
+    const { service, txQuery } = confirmServiceWith(
+      [[{ id: PROPOSAL_ID }], [line], []],
+      [{ is_active: true, stock: 10, price_cents: 5990 }],
+    );
+
+    const error: unknown = await service
+      .confirm(PROPOSAL_ID, customer)
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PriceChangedError);
+    expect((error as PriceChangedError).details).toEqual({
+      productId: A,
+      oldPriceCents: 4990,
+      newPriceCents: 5990,
+    });
+    expect(txQuery).toHaveBeenCalledTimes(3);
+  });
+
+  it('answers INSUFFICIENT_STOCK when the price still matches', async () => {
+    const { service } = confirmServiceWith(
+      [[{ id: PROPOSAL_ID }], [{ ...line, quantity: 3 }], []],
+      [{ is_active: true, stock: 1, price_cents: 4990 }],
+    );
+
+    await expect(service.confirm(PROPOSAL_ID, customer)).rejects.toThrow(
+      InsufficientStockError,
+    );
+  });
+
+  it('returns the existing order with created = false when already confirmed (200)', async () => {
+    const { service, txQuery, getById } = confirmServiceWith(
+      [[]],
+      [
+        {
+          id: PROPOSAL_ID,
+          user_id: customer.id,
+          status: ProposalStatus.CONFIRMED,
+          order_id: ORDER_ID,
+          expired: false,
+        },
+      ],
+    );
+
+    const result = await service.confirm(PROPOSAL_ID, customer);
+
+    expect(result.created).toBe(false);
+    expect(getById).toHaveBeenCalledWith(ORDER_ID, customer);
     expect(txQuery).toHaveBeenCalledTimes(1);
   });
 });
