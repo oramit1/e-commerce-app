@@ -8,8 +8,10 @@
 - **Current feature:** F8 — in progress (user said: start without a plan, stop only on conflicts)
 - **Branch:** `feature/f8-chat-ui`
 - **Spec:** `context/features/f8-chat-ui.md`
-- **Steps:** 1 API services + models ✅ · 2 ChatStore ✅ · 3 components ✅ · 4 mount in shell ✅ · 5 visual check ✅ (stubbed /chat, 12 screenshots) · 6 manual Gemini check ⛔ Gemini failing (5/10 messages used, all 503) · 7 wrap-up ✅ (report sent)
-- **Next action:** waiting for the user. API on :3000 restarted with the current build (by me, approved). Manual Gemini check: 5 messages all ended 503 (3× `LlmTimeoutError` at 15 s, 2× `LlmUnavailableError` in <4 s; key + model id verified OK via model metadata). The UI showed the 503 bubble + Retry correctly. Decide: retry later, or raise the timeout / log the Gemini status (api change, outside F8). Then approval to merge into `dev`
+- **Steps:** 1 API services + models ✅ · 2 ChatStore ✅ · 3 components ✅ · 4 mount in shell ✅ · 5 visual check ✅ (stubbed /chat, 12 screenshots) · 6 manual Gemini check 🟡 partial (see below) · 7 wrap-up ✅
+- **Fix merged into `dev`:** `fix/chat-llm-timeout` (configurable timeouts, turn budget, min thinking, richer log); `dev` merged into this branch (no rebase).
+- **Manual Gemini check so far:** after the fix, 1 message "Order 2 of the cheapest mug" → 3 rounds (878, 624, 957 ms), `search_products` ×2, then a text reply "no mugs in the catalog", 2.5 s total, no proposal (the dev seed has no mugs). Earlier, before the fix: 6 messages all 503 (15 s timeout, slow 3.8 Flash).
+- **Next action:** waiting for the user: decide the rest of the manual check (use a product that exists, e.g. the coffee set) and approve merging F8 into `dev`
 
 ## Roadmap
 | # | Feature | Scope | Status |
@@ -44,6 +46,9 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 | 2026-12-21 | `CatalogPort.getById(user, productId)` (spec had no user) | Reuses `ProductsService.getById` visibility rules instead of a second lookup |
 | 2026-12-21 | Order dates for the assistant are whole Israel-time days, converted in SQL (`::timestamp AT TIME ZONE`) | DST-correct; the model never converts time zones; `createdAt` sent as local "YYYY-MM-DD HH:mm" |
 | 2026-12-21 | Every e2e app overrides `LLM_CLIENT` with a `MockLlmClient` (`test/support/create-test-app.ts`) | No e2e test can reach Gemini, whatever `.env` says |
+| 2026-12-21 | Dev model: `gemini-3.5-flash-lite` (user set it in `.env`) | 3.8 Flash was too slow for the 15 s timeout (rounds timed out); Flash-Lite answers rounds in < 1 s |
+| 2026-12-21 | Chat deadlines are config: `LLM_CALL_TIMEOUT_MS` = 30000 per model call, `CHAT_TURN_BUDGET_MS` = 60000 per turn; budget spent → loop stops, no further tools, 503 | One slow call can't eat a whole turn, and a turn can't run past what a browser waits for |
+| 2026-12-21 | Gemini thinking = lowest level the model accepts (`minThinkingLevel`): `MINIMAL` for 3.x Flash / Flash-Lite, `LOW` for `gemini-3.8-flash` and 3.x Pro | Latency; per the docs 3.x can't turn thinking off |
 | 2026-12-21 | F8: chat cleared only on explicit logout (`ChatStore.forgetUser` in `App.logout`); a 401 only drops the user from memory | Spec: 401 keeps history; logout must not leak it to the next user |
 | 2026-12-21 | F8: proposal card adds a `cancelling` state; non-409 confirm/cancel failures return to `open` with a notice | Both endpoints are idempotent, so retrying is safe; result of a network failure is unknown |
 | 2026-12-21 | F8: assistant replies are cut to 2000 chars in the history sent to `/chat` | API DTO caps content at 2000; a long reply would otherwise break every later request |
@@ -69,7 +74,9 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - `viewChild('ref')` on an element with a Material directive (e.g. `mat-fab`) returns the directive; use `{ read: ElementRef }`.
 - `white-space: pre-wrap` shows template whitespace: keep `{{ text }}` tight inside its element.
 - Web visual checks: stub `/chat` and `/order-proposals/*` with CDP `Fetch.requestPaused` (answer the CORS preflight too); no quota, no DB changes.
-- `LlmUnavailableError` keeps the Gemini HTTP status but the chat log line doesn't print it (`outcome=llm_error:LlmUnavailableError`), so 5xx vs 4xx can't be told apart from logs.
+- **Gemini thinking (docs checked 2026-12-21, aistudio.google.com/docs/thinking; ai.google.dev redirects there):** 3.x uses `thinkingLevel` (`thinkingBudget` is to be replaced); thinking can't be turned off, `minimal` is "near-off". `gemini-3.5-flash-lite` defaults to `minimal`; `gemini-3.8-flash` defaults to medium and rejects `minimal` (error). The docs advise `medium`/`high` on Flash-Lite for tool-calling agents ("prevent premature tool termination"): if the model stops calling tools, raise it to `low` first. SDK: `config.thinkingConfig.thinkingLevel` with `ThinkingLevel` (docs only show the Interactions API; the installed `.d.ts` confirms the field).
+- The chat log line has `roundMs=` (each model call) and `httpStatus=` (when Gemini returned one); still no message content.
+- The dev seed has no mugs: the spec's example prompts about mugs get a "none found" answer; use a seeded product for manual checks.
 - Chat e2e: one shared `MockLlmClient`, `reset()` in `beforeEach`, then `enqueue(...)` the script; assert what the model received via `llm.requests`.
 
 ## Open questions
@@ -84,7 +91,7 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - Global rate limiting and token streaming not implemented.
 - Chat search is a plain name `ILIKE` substring: multi-word queries that aren't a substring of the name find nothing (the prompt asks for 1–2 keywords).
 - If the model fails after `propose_order` ran in an earlier round, the request is a 503 and the open proposal simply expires (10 min).
-- The manual Gemini checks (F7: 5 prompts; F8: ≤ 10 messages incl. confirm twice + cancel) have not been run; they need the user's go-ahead and a current API on :3000.
+- Manual Gemini check still open: proposal → confirm → My orders → confirm again → cancel another (needs the user's go-ahead; 7 real messages used so far).
 - Mobile: the chat FAB can cover the last card's button at the very bottom of a page (no extra bottom padding on `main`).
 - Pre-existing: `mat-font-*` utility classes are not generated app-wide (see gotchas).
 
@@ -94,6 +101,7 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 ## Session log
 | Date | Feature | Summary |
 |---|---|---|
+| 2026-12-21 | fix, F8 | `fix/chat-llm-timeout` merged into `dev` (api 235 unit + 102 e2e); `dev` merged into F8 (web 102); one real Flash-Lite message: searched twice, answered "no mugs", 2.5 s |
 | 2026-12-21 | F8 | F8 built on `feature/f8-chat-ui`: API services, ChatStore, launcher/panel/bubbles/product + proposal cards, shell mount; web 102, api 216 + 102 e2e pass; visual check with stubbed API; manual Gemini check blocked (old API on :3000) |
 | 2026-12-21 | F7 | F7 built: config, LlmClient (Gemini + Mock), ports, 6 tools, loop, prompt, rate limit; 216 unit + 102 e2e pass; fail-proofs for S6 and the user-id privacy test done |
 | 2026-12-21 | F5, F6 | F5 merged into `dev`. F6 built: migration, `ProposalsService.create`, confirm/cancel, shared order placement; 107 unit + 81 e2e pass; fail-proofs for X2 and X4 done |
