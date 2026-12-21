@@ -115,6 +115,48 @@ export class InsufficientStockError extends AppError {
   }
 }
 
+export class ProposalExpiredError extends AppError {
+  readonly code = ErrorCode.PROPOSAL_EXPIRED;
+  readonly httpStatus = HttpStatus.CONFLICT;
+
+  constructor() {
+    super('This proposal has expired, please ask for a new one');
+  }
+}
+
+export class ProposalCancelledError extends AppError {
+  readonly code = ErrorCode.PROPOSAL_CANCELLED;
+  readonly httpStatus = HttpStatus.CONFLICT;
+
+  constructor() {
+    super('This proposal was cancelled');
+  }
+}
+
+export class ProposalAlreadyConfirmedError extends AppError {
+  readonly code = ErrorCode.PROPOSAL_ALREADY_CONFIRMED;
+  readonly httpStatus = HttpStatus.CONFLICT;
+
+  constructor() {
+    super('This proposal was already confirmed');
+  }
+}
+
+export interface PriceChangedDetails {
+  productId: string;
+  oldPriceCents: number;
+  newPriceCents: number;
+}
+
+export class PriceChangedError extends AppError {
+  readonly code = ErrorCode.PRICE_CHANGED;
+  readonly httpStatus = HttpStatus.CONFLICT;
+
+  constructor(details: PriceChangedDetails) {
+    super('The price of a product changed since the proposal', { ...details });
+  }
+}
+
 export class ServiceBusyError extends AppError {
   readonly code = ErrorCode.SERVICE_BUSY;
   readonly httpStatus = HttpStatus.SERVICE_UNAVAILABLE;
