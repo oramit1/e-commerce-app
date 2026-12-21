@@ -1,5 +1,4 @@
-import { inject } from '@angular/core';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { Injector, inject } from '@angular/core';
 import { Router, type CanActivateFn } from '@angular/router';
 import { AuthService } from './auth.service';
 
@@ -26,12 +25,16 @@ export const guestGuard: CanActivateFn = () => {
  * Hiding admin screens is convenience only: the API enforces roles on every call (A1).
  * Runs after authGuard, so the user is known here.
  */
-export const adminGuard: CanActivateFn = () => {
+export const adminGuard: CanActivateFn = async () => {
   if (inject(AuthService).isAdmin()) {
     return true;
   }
-  inject(MatSnackBar).open(ADMIN_ONLY_MESSAGE, 'OK', { duration: SNACKBAR_MS });
-  return inject(Router).createUrlTree(['/catalog']);
+  const injector = inject(Injector);
+  const redirect = inject(Router).createUrlTree(['/catalog']);
+  // Loaded on demand: the snackbar is only needed on this rare path, so it stays out of the initial bundle.
+  const { MatSnackBar } = await import('@angular/material/snack-bar');
+  injector.get(MatSnackBar).open(ADMIN_ONLY_MESSAGE, 'OK', { duration: SNACKBAR_MS });
+  return redirect;
 };
 
 /** Admins have their own orders screen; the customer one redirects them there. */

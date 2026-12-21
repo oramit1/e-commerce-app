@@ -32,15 +32,15 @@ describe('admin route guards', () => {
     );
   const serialize = (result: unknown) => TestBed.inject(Router).serializeUrl(result as UrlTree);
 
-  it('lets an admin into /admin', () => {
+  it('lets an admin into /admin', async () => {
     isAdmin.set(true);
-    expect(run(adminGuard)).toBe(true);
+    expect(await run(adminGuard)).toBe(true);
     expect(snackBar.open).not.toHaveBeenCalled();
   });
 
-  it('redirects a customer to the catalog with an "Admins only" message', () => {
+  it('redirects a customer to the catalog with an "Admins only" message', async () => {
     isAdmin.set(false);
-    expect(serialize(run(adminGuard))).toBe('/catalog');
+    expect(serialize(await run(adminGuard))).toBe('/catalog');
     expect(snackBar.open).toHaveBeenCalledWith('Admins only', 'OK', expect.any(Object));
   });
 

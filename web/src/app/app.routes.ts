@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { authGuard, guestGuard } from './core/auth/auth.guard';
+import { adminGuard, authGuard, customerOrdersGuard, guestGuard } from './core/auth/auth.guard';
 
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'catalog' },
@@ -18,8 +18,13 @@ export const routes: Routes = [
   {
     path: 'orders',
     title: 'Orders · Stockwise',
-    canActivate: [authGuard],
+    canActivate: [authGuard, customerOrdersGuard],
     loadComponent: () => import('./features/orders/orders-page').then((m) => m.OrdersPage),
+  },
+  {
+    path: 'admin',
+    canActivate: [authGuard, adminGuard],
+    loadChildren: () => import('./features/admin/admin.routes').then((m) => m.ADMIN_ROUTES),
   },
   { path: '**', redirectTo: 'catalog' },
 ];
