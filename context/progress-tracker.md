@@ -8,8 +8,8 @@
 - **Current feature:** F6 — in progress (plan approved)
 - **Branch:** `feature/f6-proposals`
 - **Spec:** `context/features/f6-proposals.md`
-- **Steps:** 1 migration + entities ✅ · 2 errors + shared order function ✅ · 3 `create` + formatter · 4 confirm/cancel · 5 e2e + fail-proofs · 6 wrap-up
-- **Next action:** step 3
+- **Steps:** 1 migration + entities ✅ · 2 errors + shared order function ✅ · 3 `create` + formatter ✅ · 4 confirm/cancel · 5 e2e + fail-proofs · 6 wrap-up
+- **Next action:** step 4
 
 ## Roadmap
 | # | Feature | Scope | Status |
