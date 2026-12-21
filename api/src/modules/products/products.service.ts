@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { queryRowsOnce } from '../../common/database/query-rows.js';
 import type { AuthUser } from '../../common/auth/auth-user.js';
 import {
   NotFoundError,
@@ -84,13 +85,17 @@ export class ProductsService {
     const includeInactive = isAdmin(user) && query.includeInactive === true;
     const search = query.search ? escapeLikePattern(query.search) : null;
 
-    const rows = await this.queryRows<ProductPageRow>(LIST_SQL, [
-      includeInactive,
-      search,
-      cursor?.createdAt ?? null,
-      cursor?.id ?? null,
-      limit + 1,
-    ]);
+    const rows = await queryRowsOnce<ProductPageRow>(
+      this.dataSource,
+      LIST_SQL,
+      [
+        includeInactive,
+        search,
+        cursor?.createdAt ?? null,
+        cursor?.id ?? null,
+        limit + 1,
+      ],
+    );
     return toCursorPage(
       rows,
       limit,
@@ -100,7 +105,7 @@ export class ProductsService {
   }
 
   async getById(id: string, user: AuthUser): Promise<ProductResponse> {
-    const [row] = await this.queryRows<ProductRow>(GET_SQL, [
+    const [row] = await queryRowsOnce<ProductRow>(this.dataSource, GET_SQL, [
       id,
       isAdmin(user),
     ]);
@@ -111,7 +116,7 @@ export class ProductsService {
   }
 
   async create(dto: CreateProductDto): Promise<ProductResponse> {
-    const [row] = await this.queryRows<ProductRow>(INSERT_SQL, [
+    const [row] = await queryRowsOnce<ProductRow>(this.dataSource, INSERT_SQL, [
       dto.name,
       dto.description ?? null,
       dto.priceCents,
@@ -139,7 +144,8 @@ export class ProductsService {
       ]);
     }
 
-    const [row] = await this.queryRows<ProductRow>(
+    const [row] = await queryRowsOnce<ProductRow>(
+      this.dataSource,
       `UPDATE products SET ${assignments.join(', ')}, updated_at = now()
        WHERE id = $1
        RETURNING ${PRODUCT_COLUMNS}`,
@@ -152,15 +158,17 @@ export class ProductsService {
   }
 
   async adjustStock(id: string, delta: number): Promise<ProductResponse> {
-    const [updated] = await this.queryRows<ProductRow>(ADJUST_STOCK_SQL, [
-      id,
-      delta,
-    ]);
+    const [updated] = await queryRowsOnce<ProductRow>(
+      this.dataSource,
+      ADJUST_STOCK_SQL,
+      [id, delta],
+    );
     if (updated) {
       return new ProductResponse(updated);
     }
 
-    const [current] = await this.queryRows<Pick<ProductRow, 'stock'>>(
+    const [current] = await queryRowsOnce<Pick<ProductRow, 'stock'>>(
+      this.dataSource,
       CURRENT_STOCK_SQL,
       [id],
     );
@@ -172,20 +180,6 @@ export class ProductsService {
       currentStock: current.stock,
       delta,
     });
-  }
-
-  /**
-   * TypeORM's dataSource.query() returns [rows, rowCount] for UPDATE but plain rows for
-   * SELECT/INSERT; the structured result gives `records` consistently for all of them.
-   */
-  private async queryRows<T>(sql: string, params: unknown[]): Promise<T[]> {
-    const runner = this.dataSource.createQueryRunner();
-    try {
-      const result = await runner.query(sql, params, true);
-      return result.records as T[];
-    } finally {
-      await runner.release();
-    }
   }
 }
 
