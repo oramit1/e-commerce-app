@@ -11,7 +11,9 @@ export interface ApiError {
 export const ApiErrorCode = {
   NETWORK_ERROR: 'NETWORK_ERROR',
   UNKNOWN_ERROR: 'UNKNOWN_ERROR',
+  VALIDATION_ERROR: 'VALIDATION_ERROR',
   INSUFFICIENT_STOCK: 'INSUFFICIENT_STOCK',
+  STOCK_BELOW_ZERO: 'STOCK_BELOW_ZERO',
   PRODUCT_UNAVAILABLE: 'PRODUCT_UNAVAILABLE',
   PRODUCT_NOT_FOUND: 'PRODUCT_NOT_FOUND',
   SERVICE_BUSY: 'SERVICE_BUSY',
@@ -58,6 +60,27 @@ export function detailNumber(error: ApiError, key: string): number | undefined {
 export function detailString(error: ApiError, key: string): string | undefined {
   const value = detailValue(error, key);
   return typeof value === 'string' ? value : undefined;
+}
+
+/**
+ * VALIDATION_ERROR details are `[{ field, messages }]` (architecture §5).
+ * Returns the first message per field so a form can show it on the matching control.
+ */
+export function validationFieldErrors(error: ApiError): Record<string, string> {
+  if (error.code !== ApiErrorCode.VALIDATION_ERROR || !Array.isArray(error.details)) {
+    return {};
+  }
+  const result: Record<string, string> = {};
+  for (const entry of error.details as unknown[]) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const { field, messages } = entry as Record<string, unknown>;
+    if (typeof field !== 'string' || !Array.isArray(messages)) continue;
+    const first: unknown = messages[0];
+    if (typeof first === 'string' && !(field in result)) {
+      result[field] = first;
+    }
+  }
+  return result;
 }
 
 function detailValue(error: ApiError, key: string): unknown {

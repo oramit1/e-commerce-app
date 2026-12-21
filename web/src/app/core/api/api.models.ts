@@ -27,6 +27,22 @@ export interface Product {
   updatedAt: string;
 }
 
+/** POST /products. Stock is the initial value only; later changes go through stock adjustments. */
+export interface CreateProductBody {
+  name: string;
+  description?: string;
+  priceCents: number;
+  stock: number;
+}
+
+/** PATCH /products/:id. Only changed fields; `description: null` clears it. Never `stock`. */
+export interface UpdateProductBody {
+  name?: string;
+  description?: string | null;
+  priceCents?: number;
+  isActive?: boolean;
+}
+
 export type OrderStatus = 'CREATED';
 
 export interface OrderItem {
