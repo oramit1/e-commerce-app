@@ -1,20 +1,87 @@
-<mat-toolbar class="app-toolbar gap-2 px-4">
-  <a routerLink="/catalog" class="app-brand flex items-center gap-2">
-    <mat-icon fontSet="material-symbols-outlined">inventory_2</mat-icon>
-    <span class="mat-font-title-lg">{{ appName }}</span>
+<mat-toolbar class="app-toolbar gap-1 px-3 sm:px-6">
+  <a
+    routerLink="/catalog"
+    class="app-brand flex items-center gap-2"
+    [attr.aria-label]="appName + ' home'"
+  >
+    <span class="brand-mark flex items-center justify-center"
+      ><mat-icon>inventory_2</mat-icon></span
+    >
+    <span class="mat-font-title-lg brand-name">{{ appName }}</span>
   </a>
   <span class="flex-1"></span>
-  <nav class="flex items-center gap-1" aria-label="Main">
-    @for (link of navLinks; track link.path) {
-      <a mat-button [routerLink]="link.path" routerLinkActive="app-nav-active">
-        <mat-icon fontSet="material-symbols-outlined">{{ link.icon }}</mat-icon>
-        <span class="hidden sm:inline">{{ link.label }}</span>
+
+  @if (showNav()) {
+    <nav class="flex items-center gap-1" aria-label="Main">
+      <a mat-button routerLink="/orders" routerLinkActive="nav-active">
+        <mat-icon>receipt_long</mat-icon>
+        <span class="hidden sm:inline">{{ auth.isAdmin() ? 'Orders' : 'My orders' }}</span>
       </a>
-    }
-    <a mat-flat-button routerLink="/login">Sign in</a>
-  </nav>
+
+      @if (canShop()) {
+        <button
+          mat-icon-button
+          type="button"
+          [attr.aria-label]="'Open cart, ' + cart.itemCount() + ' items'"
+          (click)="cart.drawerOpen.set(true)"
+        >
+          <mat-icon
+            [matBadge]="cart.itemCount()"
+            [matBadgeHidden]="cart.itemCount() === 0"
+            aria-hidden="false"
+            >shopping_cart</mat-icon
+          >
+        </button>
+      }
+
+      <button
+        mat-button
+        type="button"
+        class="user-button"
+        [matMenuTriggerFor]="userMenu"
+        aria-label="Account menu"
+      >
+        <mat-icon>account_circle</mat-icon>
+        <span class="hidden max-w-48 truncate md:inline">{{ auth.user()?.email }}</span>
+      </button>
+      <mat-menu #userMenu="matMenu" xPosition="before">
+        <div class="menu-header flex flex-col px-4 py-2">
+          <span class="mat-font-body-sm muted">Signed in as</span>
+          <span class="mat-font-title-sm truncate">{{ auth.user()?.email }}</span>
+        </div>
+        <mat-divider />
+        <button mat-menu-item type="button" (click)="logout()">
+          <mat-icon>logout</mat-icon>
+          <span>Log out</span>
+        </button>
+      </mat-menu>
+    </nav>
+  }
 </mat-toolbar>
 
-<main class="app-main mx-auto w-full p-4 sm:p-8">
-  <router-outlet />
-</main>
+<mat-sidenav-container class="app-container" [hasBackdrop]="true">
+  <mat-sidenav
+    #cartNav
+    position="end"
+    mode="over"
+    class="cart-sidenav"
+    [fixedInViewport]="true"
+    [fixedTopGap]="toolbarHeight()"
+    [opened]="cart.drawerOpen()"
+    (closedStart)="cart.drawerOpen.set(false)"
+    [autoFocus]="'first-tabbable'"
+  >
+    @if (canShop()) {
+      <!-- Deferred: the drawer (and its Material pieces) loads after first paint, not in the initial bundle. -->
+      @defer (on idle) {
+        <app-cart-drawer (closed)="cart.drawerOpen.set(false)" />
+      }
+    }
+  </mat-sidenav>
+
+  <mat-sidenav-content>
+    <main class="app-main mx-auto w-full px-4 py-6 sm:px-8 sm:py-8">
+      <router-outlet />
+    </main>
+  </mat-sidenav-content>
+</mat-sidenav-container>

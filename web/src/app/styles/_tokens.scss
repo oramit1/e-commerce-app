@@ -26,6 +26,15 @@
   --app-radius-md: 0.75rem;
   --app-radius-lg: 1rem;
   --app-radius-full: 9999px;
+  --app-radius-card: 12px;
+
+  // Stock badges, built from M3 roles so they follow the theme.
+  --app-badge-ok-bg: var(--mat-sys-secondary-container);
+  --app-badge-ok-fg: var(--mat-sys-on-secondary-container);
+  --app-badge-low-bg: var(--mat-sys-tertiary-container);
+  --app-badge-low-fg: var(--mat-sys-on-tertiary-container);
+  --app-badge-out-bg: var(--mat-sys-error-container);
+  --app-badge-out-fg: var(--mat-sys-on-error-container);
 
   // Layout.
   --app-content-max-width: 72rem;
