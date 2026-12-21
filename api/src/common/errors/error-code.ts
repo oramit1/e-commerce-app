@@ -1,10 +1,14 @@
-/** Stable, client-facing error codes (architecture §5). Order/retry codes arrive in F3. */
+/** Stable, client-facing error codes (architecture §5). */
 export enum ErrorCode {
   VALIDATION_ERROR = 'VALIDATION_ERROR',
   INVALID_CURSOR = 'INVALID_CURSOR',
   UNAUTHORIZED = 'UNAUTHORIZED',
   FORBIDDEN = 'FORBIDDEN',
   NOT_FOUND = 'NOT_FOUND',
+  PRODUCT_NOT_FOUND = 'PRODUCT_NOT_FOUND',
+  PRODUCT_UNAVAILABLE = 'PRODUCT_UNAVAILABLE',
+  INSUFFICIENT_STOCK = 'INSUFFICIENT_STOCK',
   STOCK_BELOW_ZERO = 'STOCK_BELOW_ZERO',
+  SERVICE_BUSY = 'SERVICE_BUSY',
   INTERNAL_ERROR = 'INTERNAL_ERROR',
 }
