@@ -13,10 +13,17 @@
 
   @if (showNav()) {
     <nav class="flex items-center gap-1" aria-label="Main">
-      <a mat-button routerLink="/orders" routerLinkActive="nav-active">
-        <mat-icon>receipt_long</mat-icon>
-        <span class="hidden sm:inline">{{ auth.isAdmin() ? 'Orders' : 'My orders' }}</span>
-      </a>
+      @if (auth.isAdmin()) {
+        <a mat-button routerLink="/admin" routerLinkActive="nav-active">
+          <mat-icon>admin_panel_settings</mat-icon>
+          <span class="hidden sm:inline">Admin</span>
+        </a>
+      } @else {
+        <a mat-button routerLink="/orders" routerLinkActive="nav-active">
+          <mat-icon>receipt_long</mat-icon>
+          <span class="hidden sm:inline">My orders</span>
+        </a>
+      }
 
       @if (canShop()) {
         <button

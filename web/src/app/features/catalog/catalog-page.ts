@@ -65,15 +65,6 @@ const SNACKBAR_MS = 2500;
         </mat-form-field>
       </header>
 
-      @if (auth.isAdmin()) {
-        <div class="admin-note flex items-center gap-3 px-4 py-3" role="note">
-          <mat-icon>admin_panel_settings</mat-icon>
-          <span class="mat-font-body-md"
-            >Admin tools are available through the API. You can browse the catalog here.</span
-          >
-        </div>
-      }
-
       @switch (store.status()) {
         @case ('loading') {
           <app-skeleton variant="card" [count]="8" />
@@ -149,11 +140,6 @@ const SNACKBAR_MS = 2500;
     }
     .error-text {
       color: var(--app-color-error);
-    }
-    .admin-note {
-      border-radius: var(--app-radius-card);
-      background: var(--mat-sys-tertiary-container);
-      color: var(--mat-sys-on-tertiary-container);
     }
     .inline-spinner {
       display: inline-block;
