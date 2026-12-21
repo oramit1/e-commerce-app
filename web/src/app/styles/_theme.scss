@@ -19,6 +19,13 @@
     )
   );
 
+  @include mat.card-overrides(
+    (
+      outlined-container-shape: var(--app-radius-card),
+      outlined-outline-color: var(--app-color-outline),
+    )
+  );
+
   @include mat.toolbar-overrides(
     (
       container-background-color: var(--mat-sys-surface-container-low),
