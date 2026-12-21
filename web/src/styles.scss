@@ -1,0 +1,20 @@
+@use './app/styles/tokens';
+@use './app/styles/theme';
+
+html {
+  @include tokens.apply;
+  @include theme.apply;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--app-font-family);
+  background: var(--mat-sys-surface);
+  color: var(--mat-sys-on-surface);
+  -webkit-font-smoothing: antialiased;
+}

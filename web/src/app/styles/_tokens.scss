@@ -1,0 +1,32 @@
+// Design tokens. Components use these (or --mat-sys-*), never raw values.
+@mixin apply {
+  --app-font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  // Colors: aliases over the Material system tokens so the theme stays the single source.
+  --app-color-primary: var(--mat-sys-primary);
+  --app-color-on-primary: var(--mat-sys-on-primary);
+  --app-color-surface: var(--mat-sys-surface);
+  --app-color-surface-container: var(--mat-sys-surface-container);
+  --app-color-on-surface: var(--mat-sys-on-surface);
+  --app-color-on-surface-muted: var(--mat-sys-on-surface-variant);
+  --app-color-outline: var(--mat-sys-outline-variant);
+  --app-color-error: var(--mat-sys-error);
+  --app-color-success: #1b873f;
+
+  // Spacing scale (4px base).
+  --app-space-1: 0.25rem;
+  --app-space-2: 0.5rem;
+  --app-space-3: 0.75rem;
+  --app-space-4: 1rem;
+  --app-space-6: 1.5rem;
+  --app-space-8: 2rem;
+
+  // Radius.
+  --app-radius-sm: 0.5rem;
+  --app-radius-md: 0.75rem;
+  --app-radius-lg: 1rem;
+  --app-radius-full: 9999px;
+
+  // Layout.
+  --app-content-max-width: 72rem;
+}

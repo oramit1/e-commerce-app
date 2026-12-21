@@ -1,0 +1,20 @@
+.app-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  border-bottom: 1px solid var(--app-color-outline);
+}
+
+.app-brand {
+  color: var(--app-color-primary);
+  text-decoration: none;
+}
+
+.app-nav-active {
+  background: var(--mat-sys-secondary-container);
+}
+
+.app-main {
+  max-width: var(--app-content-max-width);
+  box-sizing: border-box;
+}
