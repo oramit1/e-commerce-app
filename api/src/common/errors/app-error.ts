@@ -57,3 +57,27 @@ export class NotFoundError extends AppError {
     super(message);
   }
 }
+
+export class InvalidCursorError extends AppError {
+  readonly code = ErrorCode.INVALID_CURSOR;
+  readonly httpStatus = HttpStatus.BAD_REQUEST;
+
+  constructor(message = 'Invalid pagination cursor') {
+    super(message);
+  }
+}
+
+export interface StockBelowZeroDetails {
+  productId: string;
+  currentStock: number;
+  delta: number;
+}
+
+export class StockBelowZeroError extends AppError {
+  readonly code = ErrorCode.STOCK_BELOW_ZERO;
+  readonly httpStatus = HttpStatus.CONFLICT;
+
+  constructor(details: StockBelowZeroDetails) {
+    super('Stock adjustment would make stock negative', { ...details });
+  }
+}
