@@ -71,6 +71,7 @@ const PROPOSAL_LINES_SQL = `
   WHERE proposal_id = $1
   ORDER BY product_id`;
 
+/** One statement, so the CHECK sees status = 'CONFIRMED' and order_id arrive together. */
 const FINISH_CONFIRM_SQL = `
   UPDATE order_proposals SET status = 'CONFIRMED', order_id = $2
   WHERE id = $1`;
