@@ -42,55 +42,59 @@ const QUICK_DELTAS = [-10, -1, 1, 10] as const;
   template: `
     <h2 mat-dialog-title>Adjust stock</h2>
     <form [formGroup]="form" (ngSubmit)="save()" novalidate>
-      <mat-dialog-content class="flex flex-col gap-4">
-        <p class="mat-font-title-sm m-0 name">{{ product().name }}</p>
+      <mat-dialog-content>
+        <!-- Inner wrapper: Material's dialog-content styles outrank Tailwind's layered utilities. -->
+        <div class="flex flex-col gap-4">
+          <p class="mat-font-title-sm m-0 name">{{ product().name }}</p>
 
-        <div class="flex flex-wrap gap-2" role="group" aria-label="Quick changes">
-          @for (step of quickDeltas; track step) {
-            <button
-              mat-stroked-button
-              type="button"
-              class="quick"
-              [disabled]="submitting()"
-              (click)="bump(step)"
-            >
-              {{ step > 0 ? '+' + step : '−' + -step }}
-            </button>
-          }
-        </div>
-
-        <mat-form-field appearance="outline" subscriptSizing="dynamic">
-          <mat-label>Change by</mat-label>
-          <input
-            matInput
-            type="number"
-            step="1"
-            formControlName="delta"
-            placeholder="e.g. 20 or -3"
-            autocomplete="off"
-          />
-          <mat-hint>Positive adds units, negative removes them.</mat-hint>
-          @if (validationError()) {
-            <mat-error>{{ validationError() }}</mat-error>
-          }
-        </mat-form-field>
-
-        <div class="preview flex items-center justify-between px-4 py-3" aria-live="polite">
-          <span class="mat-font-body-md"
-            >Current: <strong>{{ product().stock }}</strong></span
-          >
-          <mat-icon aria-hidden="true">arrow_forward</mat-icon>
-          <span class="mat-font-body-md" [class.negative]="newStock() < 0"
-            >New: <strong>{{ newStock() }}</strong></span
-          >
-        </div>
-
-        @if (serverError(); as error) {
-          <div class="error-box flex items-start gap-2 px-3 py-2" role="alert">
-            <mat-icon class="shrink-0">error</mat-icon>
-            <span class="mat-font-body-md">{{ error }}</span>
+          <div class="flex flex-wrap gap-2" role="group" aria-label="Quick changes">
+            @for (step of quickDeltas; track step) {
+              <button
+                mat-stroked-button
+                type="button"
+                class="quick"
+                [disabled]="submitting()"
+                (click)="bump(step)"
+              >
+                {{ step > 0 ? '+' + step : '−' + -step }}
+              </button>
+            }
           </div>
-        }
+
+          <mat-form-field appearance="outline" subscriptSizing="dynamic">
+            <mat-label>Change by</mat-label>
+            <input
+              matInput
+              type="number"
+              step="1"
+              formControlName="delta"
+              cdkFocusInitial
+              placeholder="e.g. 20 or -3"
+              autocomplete="off"
+            />
+            <mat-hint>Positive adds units, negative removes them.</mat-hint>
+            @if (validationError()) {
+              <mat-error>{{ validationError() }}</mat-error>
+            }
+          </mat-form-field>
+
+          <div class="preview flex items-center justify-between px-4 py-3" aria-live="polite">
+            <span class="mat-font-body-md"
+              >Current: <strong>{{ product().stock }}</strong></span
+            >
+            <mat-icon aria-hidden="true">arrow_forward</mat-icon>
+            <span class="mat-font-body-md" [class.negative]="newStock() < 0"
+              >New: <strong>{{ newStock() }}</strong></span
+            >
+          </div>
+
+          @if (serverError(); as error) {
+            <div class="error-box flex items-start gap-2 px-3 py-2" role="alert">
+              <mat-icon class="shrink-0">error</mat-icon>
+              <span class="mat-font-body-md">{{ error }}</span>
+            </div>
+          }
+        </div>
       </mat-dialog-content>
 
       <mat-dialog-actions align="end">

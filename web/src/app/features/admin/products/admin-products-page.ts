@@ -62,7 +62,7 @@ const COLUMNS = ['name', 'price', 'stock', 'status', 'updated', 'actions'];
   ],
   template: `
     <section class="flex flex-col gap-6">
-      <header class="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+      <header class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <mat-form-field appearance="outline" class="w-full md:max-w-sm" subscriptSizing="dynamic">
           <mat-icon matPrefix>search</mat-icon>
           <mat-label>Search products</mat-label>

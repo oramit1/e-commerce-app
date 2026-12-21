@@ -58,62 +58,77 @@ const shekelAmount = (control: AbstractControl<string>): ValidationErrors | null
   template: `
     <h2 mat-dialog-title>{{ isEdit ? 'Edit product' : 'New product' }}</h2>
     <form [formGroup]="form" (ngSubmit)="save()" novalidate>
-      <mat-dialog-content class="flex flex-col gap-1">
-        <mat-form-field appearance="outline">
-          <mat-label>Name</mat-label>
-          <input matInput formControlName="name" [maxlength]="nameMax" autocomplete="off" />
-          @if (form.controls.name.invalid) {
-            <mat-error>{{ errorFor('name') }}</mat-error>
-          }
-        </mat-form-field>
-
-        <mat-form-field appearance="outline">
-          <mat-label>Description (optional)</mat-label>
-          <textarea
-            matInput
-            formControlName="description"
-            rows="3"
-            [maxlength]="descriptionMax"
-          ></textarea>
-          <mat-hint align="end"
-            >{{ form.controls.description.value.length }} / {{ descriptionMax }}</mat-hint
-          >
-          @if (form.controls.description.invalid) {
-            <mat-error>{{ errorFor('description') }}</mat-error>
-          }
-        </mat-form-field>
-
-        <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
+      <mat-dialog-content>
+        <!-- Inner wrapper: Material's dialog-content styles outrank Tailwind's layered utilities. -->
+        <div class="flex flex-col gap-1">
           <mat-form-field appearance="outline">
-            <mat-label>Price</mat-label>
-            <input matInput formControlName="price" inputmode="decimal" autocomplete="off" />
-            <span matTextSuffix>₪</span>
-            @if (form.controls.price.invalid) {
-              <mat-error>{{ errorFor('price') }}</mat-error>
+            <mat-label>Name</mat-label>
+            <input
+              matInput
+              formControlName="name"
+              required
+              [maxlength]="nameMax"
+              autocomplete="off"
+            />
+            @if (form.controls.name.invalid) {
+              <mat-error>{{ errorFor('name') }}</mat-error>
             }
           </mat-form-field>
 
-          @if (!isEdit) {
+          <mat-form-field appearance="outline">
+            <mat-label>Description (optional)</mat-label>
+            <textarea
+              matInput
+              formControlName="description"
+              rows="3"
+              [maxlength]="descriptionMax"
+            ></textarea>
+            <mat-hint align="end"
+              >{{ form.controls.description.value.length }} / {{ descriptionMax }}</mat-hint
+            >
+            @if (form.controls.description.invalid) {
+              <mat-error>{{ errorFor('description') }}</mat-error>
+            }
+          </mat-form-field>
+
+          <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
             <mat-form-field appearance="outline">
-              <mat-label>Initial stock</mat-label>
-              <input matInput type="number" formControlName="stock" min="0" step="1" />
-              @if (form.controls.stock.invalid) {
-                <mat-error>{{ errorFor('stock') }}</mat-error>
+              <mat-label>Price</mat-label>
+              <input
+                matInput
+                formControlName="price"
+                required
+                inputmode="decimal"
+                autocomplete="off"
+              />
+              <span matTextSuffix>₪</span>
+              @if (form.controls.price.invalid) {
+                <mat-error>{{ errorFor('price') }}</mat-error>
               }
             </mat-form-field>
+
+            @if (!isEdit) {
+              <mat-form-field appearance="outline">
+                <mat-label>Initial stock</mat-label>
+                <input matInput type="number" formControlName="stock" min="0" step="1" />
+                @if (form.controls.stock.invalid) {
+                  <mat-error>{{ errorFor('stock') }}</mat-error>
+                }
+              </mat-form-field>
+            }
+          </div>
+
+          @if (isEdit) {
+            <p class="mat-font-body-sm muted m-0">
+              Stock changes go through "Adjust stock", so no sale is ever lost.
+            </p>
+          }
+          @if (saveError(); as error) {
+            <p class="mat-font-body-md error-box m-0 mt-2 px-3 py-2" role="alert">
+              {{ error.message }}
+            </p>
           }
         </div>
-
-        @if (isEdit) {
-          <p class="mat-font-body-sm muted m-0">
-            Stock changes go through "Adjust stock", so no sale is ever lost.
-          </p>
-        }
-        @if (saveError(); as error) {
-          <p class="mat-font-body-md error-box m-0 mt-2 px-3 py-2" role="alert">
-            {{ error.message }}
-          </p>
-        }
       </mat-dialog-content>
 
       <mat-dialog-actions align="end">
@@ -202,7 +217,7 @@ export class ProductFormDialog {
     if (errors['maxlength']) return `At most ${errors['maxlength'].requiredLength} characters`;
     if (errors['price']) return 'Enter an amount like 49.90';
     if (errors['priceMax']) return 'At most 100,000 ₪';
-    if (errors['min'] || errors['pattern']) return 'Enter a whole number, 0 or more';
+    if (errors['min'] || errors['pattern']) return 'Whole number, 0 or more';
     if (errors['max']) return 'At most 1,000,000';
     return 'Invalid value';
   }
