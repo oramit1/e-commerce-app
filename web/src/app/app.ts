@@ -13,6 +13,8 @@ import { filter, map } from 'rxjs';
 import { AuthService } from './core/auth/auth.service';
 import { CartDrawer } from './features/cart/cart-drawer';
 import { CartService } from './features/cart/cart.service';
+import { ChatLauncher } from './features/chat/chat-launcher';
+import { ChatStore } from './features/chat/chat.store';
 
 export const APP_NAME = 'Stockwise';
 
@@ -34,6 +36,7 @@ const NARROW_TOOLBAR_QUERY = '(max-width: 599.98px)';
     MatSidenavModule,
     MatToolbarModule,
     CartDrawer,
+    ChatLauncher,
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss',
@@ -42,6 +45,7 @@ export class App {
   protected readonly appName = APP_NAME;
   protected readonly auth = inject(AuthService);
   protected readonly cart = inject(CartService);
+  private readonly chat = inject(ChatStore);
   private readonly router = inject(Router);
 
   /** The cart drawer is fixed in the viewport, just below the sticky toolbar. */
@@ -69,10 +73,15 @@ export class App {
   constructor() {
     // Each user gets their own saved cart; logging out empties the in-memory one.
     effect(() => this.cart.useUser(this.auth.user()?.id ?? null));
+    // Same for the chat. A 401 only drops the user (the history stays for the next login);
+    // logging out on purpose deletes it, so it never outlives the session.
+    effect(() => this.chat.useUser(this.auth.user()?.id ?? null));
   }
 
   protected logout(): void {
     this.cart.drawerOpen.set(false);
+    const userId = this.auth.user()?.id;
+    if (userId) this.chat.forgetUser(userId);
     this.auth.logout();
   }
 }
