@@ -8,8 +8,8 @@
 - **Current feature:** F8 — in progress (user said: start without a plan, stop only on conflicts)
 - **Branch:** `feature/f8-chat-ui`
 - **Spec:** `context/features/f8-chat-ui.md`
-- **Steps:** 1 API services + models ✅ · 2 ChatStore ✅ · 3 components · 4 mount in shell · 5 visual check · 6 manual Gemini check (≤ 10 messages) · 7 wrap-up
-- **Next action:** step 3
+- **Steps:** 1 API services + models ✅ · 2 ChatStore ✅ · 3 components ✅ · 4 mount in shell ✅ · 5 visual check · 6 manual Gemini check (≤ 10 messages) · 7 wrap-up
+- **Next action:** step 5 (visual check with stubbed /chat responses)
 
 ## Roadmap
 | # | Feature | Scope | Status |
