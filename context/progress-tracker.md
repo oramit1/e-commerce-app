@@ -8,8 +8,8 @@
 - **Current feature:** F8 — in progress (user said: start without a plan, stop only on conflicts)
 - **Branch:** `feature/f8-chat-ui`
 - **Spec:** `context/features/f8-chat-ui.md`
-- **Steps:** 1 API services + models ✅ · 2 ChatStore ✅ · 3 components ✅ · 4 mount in shell ✅ · 5 visual check ✅ (stubbed /chat, 12 screenshots) · 6 manual Gemini check ⛔ blocked · 7 wrap-up ✅ (report sent)
-- **Next action:** waiting for the user: restart the API on :3000 with the current `dev` build (the running one predates F7, `/chat` → 404) and approve the manual Gemini check; then approval to merge into `dev`
+- **Steps:** 1 API services + models ✅ · 2 ChatStore ✅ · 3 components ✅ · 4 mount in shell ✅ · 5 visual check ✅ (stubbed /chat, 12 screenshots) · 6 manual Gemini check ⛔ Gemini failing (5/10 messages used, all 503) · 7 wrap-up ✅ (report sent)
+- **Next action:** waiting for the user. API on :3000 restarted with the current build (by me, approved). Manual Gemini check: 5 messages all ended 503 (3× `LlmTimeoutError` at 15 s, 2× `LlmUnavailableError` in <4 s; key + model id verified OK via model metadata). The UI showed the 503 bubble + Retry correctly. Decide: retry later, or raise the timeout / log the Gemini status (api change, outside F8). Then approval to merge into `dev`
 
 ## Roadmap
 | # | Feature | Scope | Status |
@@ -69,6 +69,7 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - `viewChild('ref')` on an element with a Material directive (e.g. `mat-fab`) returns the directive; use `{ read: ElementRef }`.
 - `white-space: pre-wrap` shows template whitespace: keep `{{ text }}` tight inside its element.
 - Web visual checks: stub `/chat` and `/order-proposals/*` with CDP `Fetch.requestPaused` (answer the CORS preflight too); no quota, no DB changes.
+- `LlmUnavailableError` keeps the Gemini HTTP status but the chat log line doesn't print it (`outcome=llm_error:LlmUnavailableError`), so 5xx vs 4xx can't be told apart from logs.
 - Chat e2e: one shared `MockLlmClient`, `reset()` in `beforeEach`, then `enqueue(...)` the script; assert what the model received via `llm.requests`.
 
 ## Open questions
