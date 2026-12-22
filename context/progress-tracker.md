@@ -5,14 +5,12 @@
 
 ## Current focus
 - **Project:** AI shopping assistant (architecture.md §4.2)
-- **Current feature:** F8 — in progress (user said: start without a plan, stop only on conflicts)
-- **Branch:** `feature/f8-chat-ui`
-- **Spec:** `context/features/f8-chat-ui.md`
-- **Steps:** 1 API services + models ✅ · 2 ChatStore ✅ · 3 components ✅ · 4 mount in shell ✅ · 5 visual check ✅ (stubbed /chat, 12 screenshots) · 6 manual Gemini check ✅ (cancel of a 2nd proposal not run with the real model; covered by stubbed + unit tests) · 7 wrap-up ✅
-- **Fix merged into `dev`:** `fix/chat-llm-timeout` (configurable timeouts, turn budget, min thinking, richer log); `dev` merged into this branch (no rebase).
-- **Manual Gemini check so far:** after the fix, 1 message "Order 2 of the cheapest mug" → 3 rounds (878, 624, 957 ms), `search_products` ×2, then a text reply "no mugs in the catalog", 2.5 s total, no proposal (the dev seed has no mugs). Earlier, before the fix: 6 messages all 503 (15 s timeout, slow 3.8 Flash).
-- **Confirm flow with the real model (2026-12-22):** 1 message "Order 2 of the cheapest coffee set" → 3 rounds (3163, 4687, 1056 ms), `search_products` then `propose_order`, 9.0 s total, proposal card 2 × 45.00 = 90.00 ₪. Confirm in the card → 201, "Order placed" + snackbar, order #1C845427 on My orders, stock 29 → 27. Confirming the same proposal again (API) → 200, same order id, order count unchanged.
-- **Next action:** waiting for the user's approval to merge F8 into `dev`
+- **Current feature:** F9 — streaming chat replies (optional), plan approved 2026-12-22
+- **Branch:** `feature/f9-streaming`
+- **Spec:** `context/features/f9-streaming.md`
+- **Approved choices:** loop uses only `LlmClient.generateStream` (`generate` removed; timeout/budget unit tests keep identical assertions, only stubbing changes); the interceptor's 401 handling is exported and reused by `ChatApi` (no behavior change); no compression in `app.setup.ts`, so no change there.
+- **Steps:** 1 docs ✅ · 2 API model streaming (chunks, Mock, Gemini) · 3 API one loop + event sink · 4 API `POST /chat/stream` + SSE writer + e2e · 5 web SSE parser + `ChatApi.stream` · 6 web store + UI · 7 visual check, manual Gemini (≤ 5, ask first), wrap-up
+- **Next action:** step 2
 
 ## Roadmap
 | # | Feature | Scope | Status |
@@ -20,8 +18,8 @@
 | F0–F5 | Shop: setup, auth, products, orders, web customer, web admin | api + web | ✅ Done (merged into `dev`) |
 | F6 | Order proposals | api: migration, `ProposalsService`, `propose`, `POST /order-proposals/:id/confirm` + `cancel`, X1–X12 | ✅ Done (merged into `dev`) |
 | F7 | Chat assistant | api: `POST /chat`, `LlmClient` (Gemini + Mock), tools, ports, system prompt, rate limit, S1–S17, L1–L7 | ✅ Done (merged into `dev`) |
-| F8 | Chat UI | web: floating button, panel, product cards, proposal card, UC1–UC9 | 🟡 In progress |
-| F9 | Streaming (optional) | api + web: stream reply tokens and tool-step events | ⬜ Optional |
+| F8 | Chat UI | web: floating button, panel, product cards, proposal card, UC1–UC9 | ✅ Done (merged into `dev`) |
+| F9 | Streaming (optional) | api + web: `POST /chat/stream` (SSE), one loop for both endpoints, Stop button | 🟡 In progress |
 
 F6 and F8 can run in parallel (api vs web) once the proposal response shape (architecture §8.2) is fixed.
 F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
@@ -89,7 +87,7 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 ## Known gaps / tech debt
 - `POST /orders` (cart checkout) has no idempotency key; only the UI disables the button.
 - `shop_test` is never truncated between runs.
-- Global rate limiting and token streaming not implemented.
+- Global rate limiting not implemented.
 - Chat search is a plain name `ILIKE` substring: multi-word queries that aren't a substring of the name find nothing (the prompt asks for 1–2 keywords).
 - If the model fails after `propose_order` ran in an earlier round, the request is a 503 and the open proposal simply expires (10 min).
 - Cancel of a proposal not checked against the real model (stubbed visual check + unit tests only). 8 real messages used in F8 checks.
@@ -97,7 +95,7 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - Pre-existing: `mat-font-*` utility classes are not generated app-wide (see gotchas).
 
 ## Done
-- F0–F7: see `git log` on `dev`.
+- F0–F8 and `fix/chat-llm-timeout`: see `git log` on `dev`. F8 manual checks: real Flash-Lite search → propose → confirm 201 → confirm again 200 (no second order), 9 s.
 
 ## Session log
 | Date | Feature | Summary |

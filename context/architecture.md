@@ -66,7 +66,7 @@ Already built and merged into `dev` (F0–F5). **Do not change their behavior** 
   Confirming twice never creates two orders. If a price changed since the proposal, the purchase is
   rejected and the customer gets a new proposal.
 - **Perceived speed:** the user's message appears immediately; a clear "working" indicator shows what
-  the assistant is doing (searching products, checking orders). Token streaming is a later improvement.
+  the assistant is doing (searching products, checking orders). Token streaming is the optional F9.
 - **Scalability and cost:** stateless server (history comes from the client), rate limit per user,
   at most 5 tool rounds per message, history capped at 20 messages, LLM timeout.
 - **Resilience:** if the LLM is down or rate-limited, the chat shows a clear message; the rest of the
@@ -85,7 +85,7 @@ Already built and merged into `dev` (F0–F5). **Do not change their behavior** 
 - Replies in the user's language.
 
 ### 4.3 Out of scope (for now)
-- Token streaming (planned next), persisting chat history in the DB
+- Persisting chat history in the DB (token streaming is the optional F9, see `features/f9-streaming.md`)
 - Idempotency keys on the regular `POST /orders` (chat purchases are idempotent through proposals)
 - Payments, order cancellation, real auth, RAG, a separate agent service, queues, Redis
 - Global (cross-instance) rate limiting: the limit is per API instance for now
@@ -207,6 +207,7 @@ CREATE INDEX idx_order_proposals_user ON order_proposals (user_id, created_at DE
 | Method | Path | Who | Request | Success |
 |---|---|---|---|---|
 | POST | `/chat` | Customer | `{ messages: [{ role: 'user' \| 'assistant', content }] }` | 200 `{ reply, products?, proposal? }` |
+| POST | `/chat/stream` | Customer | Same as `/chat` | 200 `text/event-stream` (events in F9 spec §1); pre-stream errors as JSON. **F9, optional** |
 | POST | `/order-proposals/:id/confirm` | Proposal owner | — | 201 order (new); 200 order (already confirmed, same order) |
 | POST | `/order-proposals/:id/cancel` | Proposal owner | — | 200 proposal (`CANCELLED`); idempotent |
 
