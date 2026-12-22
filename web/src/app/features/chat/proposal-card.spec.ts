@@ -68,9 +68,14 @@ describe('ProposalCard', () => {
     http = TestBed.inject(HttpTestingController);
     const store = TestBed.inject(ChatStore);
     store.useUser('user-1');
+    // No /chat/stream here: ChatApi falls back to POST /chat, which the test answers.
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(null, { status: 404 })));
     const sent = store.send('Order 2 blue mugs');
-    http.expectOne(`${environment.apiUrl}/chat`).flush({ reply: 'Here you go', proposal: data });
+    await vi.waitFor(() =>
+      http.expectOne(`${environment.apiUrl}/chat`).flush({ reply: 'Here you go', proposal: data }),
+    );
     await sent;
+    vi.unstubAllGlobals();
     fixture = TestBed.createComponent(Host);
     await fixture.whenStable();
   }

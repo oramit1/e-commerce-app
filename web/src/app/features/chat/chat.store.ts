@@ -1,5 +1,5 @@
 import { Injectable, computed, inject, isDevMode, signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, type Subscription } from 'rxjs';
 import {
   ApiErrorCode,
   detailNumber,
@@ -10,7 +10,8 @@ import {
 import type {
   ChatMessageDto,
   ChatProduct,
-  ChatResponse,
+  ChatStep,
+  ChatStreamEvent,
   ProposalResponse,
 } from '../../core/api/api.models';
 import { ChatApi } from '../../core/api/chat.api';
@@ -24,6 +25,23 @@ const STORAGE_PREFIX = 'stockwise.chat.';
 const MS_PER_SECOND = 1000;
 
 export type ChatMessageRole = 'user' | 'assistant' | 'error';
+
+/**
+ * An assistant reply that isn't complete. `streaming`: still arriving; `stopped`: the user pressed
+ * Stop (or the page reloaded mid-stream); `failed`: the stream ended with an error. Absent: complete.
+ * Incomplete text is shown but never sent back as history (it may be cut mid-sentence).
+ */
+export type ReplyState = 'streaming' | 'stopped' | 'failed';
+
+export const STEP_TEXT: Record<ChatStep, string> = {
+  thinking: 'Thinking…',
+  searching_products: 'Searching products…',
+  checking_orders: 'Checking your orders…',
+  preparing_proposal: 'Preparing your order…',
+};
+
+/** Set by the API on an `error` event when the model's safety filter stopped the reply. */
+const BLOCKED_REASON = 'blocked';
 
 /**
  * open → confirming → confirmed; open → cancelling → cancelled; open → expired (time passed);
@@ -48,6 +66,10 @@ export interface ChatMessage {
   readonly proposal?: ProposalView;
   /** Error bubbles after a 429: Retry is enabled from this time (epoch ms). */
   readonly retryAt?: number;
+  /** Assistant replies only; see ReplyState. */
+  readonly state?: ReplyState;
+  /** While streaming: what the assistant is doing now. Cleared when text arrives. */
+  readonly step?: ChatStep;
 }
 
 export type ChatStatus = 'idle' | 'sending';
@@ -72,6 +94,8 @@ export class ChatStore {
   /** Used when sessionStorage throws (private mode, quota). */
   private readonly memory = new Map<string, string>();
   private userId: string | null = null;
+  /** Ends the reply being streamed, if any. */
+  private stopStream: (() => void) | null = null;
 
   readonly messages = this.state.asReadonly();
   readonly status = this.sendStatus.asReadonly();
@@ -84,6 +108,7 @@ export class ChatStore {
     if (userId === this.userId) {
       return;
     }
+    this.stop(); // A reply still streaming stays with its user, as stopped.
     this.userId = userId;
     this.state.set(userId ? this.read(userId) : []);
     this.sendStatus.set('idle');
@@ -118,6 +143,11 @@ export class ChatStore {
     }
     this.update((messages) => messages.slice(0, -1));
     await this.requestReply();
+  }
+
+  /** The Stop button: aborts the request and keeps what arrived (text, products, proposal). */
+  stop(): void {
+    this.stopStream?.();
   }
 
   /** "New chat". */
@@ -171,16 +201,101 @@ export class ChatStore {
     }
   }
 
-  private async requestReply(): Promise<void> {
+  /**
+   * Streams the reply into an assistant message created at once. Resolves when it ends: done,
+   * failed, or stopped.
+   */
+  private requestReply(): Promise<void> {
+    const history = this.history();
+    const messageId = this.append({
+      role: 'assistant',
+      text: '',
+      state: 'streaming',
+      step: 'thinking',
+    });
     this.sendStatus.set('sending');
-    try {
-      const response = await firstValueFrom(this.chatApi.send(this.history()));
-      this.append(toAssistantMessage(response));
-    } catch (error) {
-      this.append(toErrorMessage(toApiError(error)));
-    } finally {
-      this.sendStatus.set('idle');
+    return new Promise<void>((resolve) => {
+      let subscription: Subscription | undefined;
+      const end = () => {
+        this.stopStream = null;
+        this.sendStatus.set('idle');
+        resolve();
+      };
+      this.stopStream = () => {
+        subscription?.unsubscribe();
+        this.patch(messageId, { state: 'stopped', step: undefined });
+        end();
+      };
+      subscription = this.chatApi.stream(history).subscribe({
+        next: (event) => this.apply(messageId, event),
+        error: (error: unknown) => {
+          this.fail(messageId, toApiError(error));
+          end();
+        },
+        complete: () => {
+          // ChatApi completes only after done or error; this is a safety net.
+          if (this.messageOf(messageId)?.state === 'streaming') {
+            this.patch(messageId, { state: undefined, step: undefined });
+          }
+          end();
+        },
+      });
+    });
+  }
+
+  private apply(messageId: string, event: ChatStreamEvent): void {
+    switch (event.type) {
+      case 'status':
+        this.patch(messageId, { step: event.step });
+        break;
+      case 'products':
+        // The full current list: replace, never append.
+        this.patch(messageId, { products: event.products.length ? event.products : undefined });
+        break;
+      case 'proposal':
+        this.patch(messageId, { proposal: { data: event.proposal, state: 'open' } });
+        break;
+      case 'delta':
+        this.update((messages) =>
+          messages.map((message) =>
+            message.id === messageId
+              ? withChanges(message, { text: message.text + event.text, step: undefined })
+              : message,
+          ),
+        );
+        break;
+      case 'done':
+        this.patch(messageId, { text: event.reply, state: undefined, step: undefined });
+        break;
+      case 'error':
+        this.fail(messageId, {
+          status: 0,
+          code: event.error.code,
+          message: event.error.message,
+          ...(event.error.details !== undefined && { details: event.error.details }),
+        });
+        break;
     }
+  }
+
+  /**
+   * Keeps what arrived (marked failed) and adds the F8 error bubble with Retry. A safety block
+   * removes the partial text. A message left with nothing to show is removed.
+   */
+  private fail(messageId: string, error: ApiError): void {
+    const blocked = detailString(error, 'reason') === BLOCKED_REASON;
+    this.update((messages) =>
+      messages.flatMap((message) => {
+        if (message.id !== messageId) return [message];
+        const failed = withChanges(message, {
+          state: 'failed',
+          step: undefined,
+          ...(blocked && { text: '' }),
+        });
+        return failed.text || failed.products?.length || failed.proposal ? [failed] : [];
+      }),
+    );
+    this.append(toErrorMessage(error));
   }
 
   /** The last 20 user/assistant texts, as the API accepts them (UC9). */
@@ -188,7 +303,7 @@ export class ChatStore {
     return this.state()
       .filter(
         (message): message is ChatMessage & { role: 'user' | 'assistant' } =>
-          message.role !== 'error',
+          message.role !== 'error' && !message.state,
       )
       .slice(-MAX_HISTORY_MESSAGES)
       .map((message) => ({
@@ -198,8 +313,20 @@ export class ChatStore {
       }));
   }
 
+  private messageOf(messageId: string): ChatMessage | undefined {
+    return this.state().find((message) => message.id === messageId);
+  }
+
   private proposalOf(messageId: string): ProposalView | undefined {
-    return this.state().find((message) => message.id === messageId)?.proposal;
+    return this.messageOf(messageId)?.proposal;
+  }
+
+  private patch(messageId: string, changes: Partial<Omit<ChatMessage, 'id'>>): void {
+    this.update((messages) =>
+      messages.map((message) =>
+        message.id === messageId ? withChanges(message, changes) : message,
+      ),
+    );
   }
 
   private setProposal(messageId: string, change: Omit<ProposalView, 'data'>): void {
@@ -212,13 +339,14 @@ export class ChatStore {
     );
   }
 
-  private append(message: Omit<ChatMessage, 'id' | 'createdAt'>): void {
+  private append(message: Omit<ChatMessage, 'id' | 'createdAt'>): string {
     const full: ChatMessage = {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       ...message,
     };
     this.update((messages) => [...messages, full]);
+    return full.id;
   }
 
   private update(change: (messages: readonly ChatMessage[]) => readonly ChatMessage[]): void {
@@ -275,13 +403,13 @@ function isActionable(state: ProposalCardState): boolean {
   return state === 'open';
 }
 
-function toAssistantMessage(response: ChatResponse): Omit<ChatMessage, 'id' | 'createdAt'> {
-  return {
-    role: 'assistant',
-    text: response.reply,
-    ...(response.products?.length ? { products: response.products } : {}),
-    ...(response.proposal ? { proposal: { data: response.proposal, state: 'open' } } : {}),
-  };
+/** Applies changes; a change to `undefined` removes the field (stored JSON stays minimal). */
+function withChanges(message: ChatMessage, changes: Partial<Omit<ChatMessage, 'id'>>): ChatMessage {
+  const next: Record<string, unknown> = { ...message, ...changes };
+  for (const key of Object.keys(changes)) {
+    if (next[key] === undefined) delete next[key];
+  }
+  return next as unknown as ChatMessage;
 }
 
 function toErrorMessage(error: ApiError): Omit<ChatMessage, 'id' | 'createdAt'> {
@@ -356,8 +484,14 @@ function isChatMessage(value: unknown): value is ChatMessage {
   );
 }
 
-/** A reload during confirm/cancel leaves the result unknown; both calls are safe to repeat. */
+/**
+ * A reload during confirm/cancel leaves the result unknown; both calls are safe to repeat.
+ * A reload mid-stream aborted the request: the reply counts as stopped.
+ */
 function settleInFlight(message: ChatMessage): ChatMessage {
+  if (message.state === 'streaming') {
+    message = withChanges(message, { state: 'stopped', step: undefined });
+  }
   const state = message.proposal?.state;
   if (message.proposal && (state === 'confirming' || state === 'cancelling')) {
     return { ...message, proposal: { data: message.proposal.data, state: 'open' } };

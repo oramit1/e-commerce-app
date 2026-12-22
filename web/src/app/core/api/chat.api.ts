@@ -138,9 +138,7 @@ export class ChatApi {
   private sendAsEvents(messages: ChatMessageDto[], subscriber: Subscriber<ChatStreamEvent>) {
     return this.send(messages).subscribe({
       next: (reply) => {
-        if (reply.products?.length) subscriber.next({ type: 'products', products: reply.products });
-        if (reply.proposal) subscriber.next({ type: 'proposal', proposal: reply.proposal });
-        subscriber.next({ type: 'done', reply: reply.reply });
+        for (const event of responseAsEvents(reply)) subscriber.next(event);
         subscriber.complete();
       },
       error: (error: unknown) => subscriber.error(error),
@@ -150,6 +148,15 @@ export class ChatApi {
   private networkError(error: unknown): HttpErrorResponse {
     return new HttpErrorResponse({ status: 0, url: this.streamUrl, error });
   }
+}
+
+/** A whole POST /chat reply as the events a stream would have ended with. */
+export function responseAsEvents(reply: ChatResponse): ChatStreamEvent[] {
+  return [
+    ...(reply.products?.length ? [{ type: 'products', products: reply.products } as const] : []),
+    ...(reply.proposal ? [{ type: 'proposal', proposal: reply.proposal } as const] : []),
+    { type: 'done', reply: reply.reply },
+  ];
 }
 
 /** Unknown events and malformed data are ignored: the stream format may grow. */
