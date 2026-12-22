@@ -8,10 +8,11 @@
 - **Current feature:** F8 — in progress (user said: start without a plan, stop only on conflicts)
 - **Branch:** `feature/f8-chat-ui`
 - **Spec:** `context/features/f8-chat-ui.md`
-- **Steps:** 1 API services + models ✅ · 2 ChatStore ✅ · 3 components ✅ · 4 mount in shell ✅ · 5 visual check ✅ (stubbed /chat, 12 screenshots) · 6 manual Gemini check 🟡 partial (see below) · 7 wrap-up ✅
+- **Steps:** 1 API services + models ✅ · 2 ChatStore ✅ · 3 components ✅ · 4 mount in shell ✅ · 5 visual check ✅ (stubbed /chat, 12 screenshots) · 6 manual Gemini check ✅ (cancel of a 2nd proposal not run with the real model; covered by stubbed + unit tests) · 7 wrap-up ✅
 - **Fix merged into `dev`:** `fix/chat-llm-timeout` (configurable timeouts, turn budget, min thinking, richer log); `dev` merged into this branch (no rebase).
 - **Manual Gemini check so far:** after the fix, 1 message "Order 2 of the cheapest mug" → 3 rounds (878, 624, 957 ms), `search_products` ×2, then a text reply "no mugs in the catalog", 2.5 s total, no proposal (the dev seed has no mugs). Earlier, before the fix: 6 messages all 503 (15 s timeout, slow 3.8 Flash).
-- **Next action:** waiting for the user: decide the rest of the manual check (use a product that exists, e.g. the coffee set) and approve merging F8 into `dev`
+- **Confirm flow with the real model (2026-12-22):** 1 message "Order 2 of the cheapest coffee set" → 3 rounds (3163, 4687, 1056 ms), `search_products` then `propose_order`, 9.0 s total, proposal card 2 × 45.00 = 90.00 ₪. Confirm in the card → 201, "Order placed" + snackbar, order #1C845427 on My orders, stock 29 → 27. Confirming the same proposal again (API) → 200, same order id, order count unchanged.
+- **Next action:** waiting for the user's approval to merge F8 into `dev`
 
 ## Roadmap
 | # | Feature | Scope | Status |
@@ -91,7 +92,7 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - Global rate limiting and token streaming not implemented.
 - Chat search is a plain name `ILIKE` substring: multi-word queries that aren't a substring of the name find nothing (the prompt asks for 1–2 keywords).
 - If the model fails after `propose_order` ran in an earlier round, the request is a 503 and the open proposal simply expires (10 min).
-- Manual Gemini check still open: proposal → confirm → My orders → confirm again → cancel another (needs the user's go-ahead; 7 real messages used so far).
+- Cancel of a proposal not checked against the real model (stubbed visual check + unit tests only). 8 real messages used in F8 checks.
 - Mobile: the chat FAB can cover the last card's button at the very bottom of a page (no extra bottom padding on `main`).
 - Pre-existing: `mat-font-*` utility classes are not generated app-wide (see gotchas).
 
@@ -101,6 +102,7 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 ## Session log
 | Date | Feature | Summary |
 |---|---|---|
+| 2026-12-22 | F8 | Real Flash-Lite confirm flow: search → propose → confirm 201 → My orders → confirm again 200 (no 2nd order); 9.0 s |
 | 2026-12-21 | fix, F8 | `fix/chat-llm-timeout` merged into `dev` (api 235 unit + 102 e2e); `dev` merged into F8 (web 102); one real Flash-Lite message: searched twice, answered "no mugs", 2.5 s |
 | 2026-12-21 | F8 | F8 built on `feature/f8-chat-ui`: API services, ChatStore, launcher/panel/bubbles/product + proposal cards, shell mount; web 102, api 216 + 102 e2e pass; visual check with stubbed API; manual Gemini check blocked (old API on :3000) |
 | 2026-12-21 | F7 | F7 built: config, LlmClient (Gemini + Mock), ports, 6 tools, loop, prompt, rate limit; 216 unit + 102 e2e pass; fail-proofs for S6 and the user-id privacy test done |
