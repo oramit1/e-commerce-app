@@ -9,7 +9,7 @@
 - **Branch:** `feature/f9-streaming`
 - **Spec:** `context/features/f9-streaming.md`
 - **Approved choices:** loop uses only `LlmClient.generateStream` (`generate` removed; timeout/budget unit tests keep identical assertions, only stubbing changes); the interceptor's 401 handling is exported and reused by `ChatApi` (no behavior change); no compression in `app.setup.ts`, so no change there.
-- **Steps:** 1 docs ✅ · 2+3 API model streaming + one loop with events ✅ (one commit: adding `generateStream` broke the `generate` stubs, so the switch had to land together) · 4 API `POST /chat/stream` + SSE writer + e2e ✅ · 5 web SSE parser + `ChatApi.stream` ✅ · 6 web store + UI ✅ · 7 visual check ✅ (9 screenshots, fake in-page stream; Stop aborts, proposal confirmable after Stop, partial text kept after an error and removed when blocked, `aria-busy` true → false) · full run ✅ (API unit 258, e2e 110, tsc, lint 0 warnings, build; web 133, build) · manual Gemini check (≤ 5 messages) ⏳ waiting for approval
+- **Steps:** 1 docs ✅ · 2+3 API model streaming + one loop with events ✅ (one commit: adding `generateStream` broke the `generate` stubs, so the switch had to land together) · 4 API `POST /chat/stream` + SSE writer + e2e ✅ · 5 web SSE parser + `ChatApi.stream` ✅ · 6 web store + UI ✅ · 7 visual check ✅ (9 screenshots, fake in-page stream; Stop aborts, proposal confirmable after Stop, partial text kept after an error and removed when blocked, `aria-busy` true → false) · full run ✅ (API unit 258, e2e 110, tsc, lint 0 warnings, build; web 133, build) · manual Gemini check ✅ (4 messages, `gemini-3.5-flash-lite`: tool rounds replayed without errors; proposal card arrived before the text and confirm → 201; Stop → `outcome=client_disconnected`, no tools; two user messages in a row accepted) · ⏳ waiting for merge approval
 - **User addition (2026-12-22):** a safety block ends the stream with `error` `CHAT_UNAVAILABLE` + `details: { reason: 'blocked' }` (stream only; `POST /chat` JSON unchanged). In step 6 the store must REMOVE that message's partial text and show the normal unavailable message (other errors keep partial text); needs a store test.
 - **Next action:** step 5 (web SSE parser + `ChatApi.stream`)
 
@@ -103,8 +103,10 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - Chat search is a plain name `ILIKE` substring: multi-word queries that aren't a substring of the name find nothing (the prompt asks for 1–2 keywords).
 - If the model fails after `propose_order` ran in an earlier round, the request is a 503 and the open proposal simply expires (10 min).
 - Cancel of a proposal not checked against the real model (stubbed visual check + unit tests only). 8 real messages used in F8 checks.
+- F9: with flash-lite, text arrives at the end of the turn (after the tool rounds), so streaming mainly shows the steps; deltas of one round land within ~50 ms. 4 real messages used in F9 checks; one real order placed in dev (2 × Ceramic Pour-Over Coffee Set).
 - Mobile: the chat FAB can cover the last card's button at the very bottom of a page (no extra bottom padding on `main`).
 - Pre-existing: `mat-font-*` utility classes are not generated app-wide (see gotchas).
+- Web initial bundle is over the 500 kB budget (`ng build` warning): 600.4 kB before F9, 601.9 kB after (+1.5 kB). Predates F9; not addressed.
 
 ## Done
 - F0–F8 and `fix/chat-llm-timeout`: see `git log` on `dev`. F8 manual checks: real Flash-Lite search → propose → confirm 201 → confirm again 200 (no second order), 9 s.
