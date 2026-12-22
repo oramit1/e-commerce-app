@@ -9,7 +9,7 @@
 - **Branch:** `feature/f9-streaming`
 - **Spec:** `context/features/f9-streaming.md`
 - **Approved choices:** loop uses only `LlmClient.generateStream` (`generate` removed; timeout/budget unit tests keep identical assertions, only stubbing changes); the interceptor's 401 handling is exported and reused by `ChatApi` (no behavior change); no compression in `app.setup.ts`, so no change there.
-- **Steps:** 1 docs ✅ · 2+3 API model streaming + one loop with events ✅ (one commit: adding `generateStream` broke the `generate` stubs, so the switch had to land together) · 4 API `POST /chat/stream` + SSE writer + e2e ✅ · 5 web SSE parser + `ChatApi.stream` ✅ · 6 web store + UI ✅ · 7 visual check, manual Gemini (≤ 5, ask first), wrap-up
+- **Steps:** 1 docs ✅ · 2+3 API model streaming + one loop with events ✅ (one commit: adding `generateStream` broke the `generate` stubs, so the switch had to land together) · 4 API `POST /chat/stream` + SSE writer + e2e ✅ · 5 web SSE parser + `ChatApi.stream` ✅ · 6 web store + UI ✅ · 7 visual check ✅ (9 screenshots, fake in-page stream; Stop aborts, proposal confirmable after Stop, partial text kept after an error and removed when blocked, `aria-busy` true → false) · full run ✅ (API unit 258, e2e 110, tsc, lint 0 warnings, build; web 133, build) · manual Gemini check (≤ 5 messages) ⏳ waiting for approval
 - **User addition (2026-12-22):** a safety block ends the stream with `error` `CHAT_UNAVAILABLE` + `details: { reason: 'blocked' }` (stream only; `POST /chat` JSON unchanged). In step 6 the store must REMOVE that message's partial text and show the normal unavailable message (other errors keep partial text); needs a store test.
 - **Next action:** step 5 (web SSE parser + `ChatApi.stream`)
 
