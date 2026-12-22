@@ -611,6 +611,37 @@ describe('ChatService.stream', () => {
     });
   });
 
+  it.each([
+    ['at the start', [new LlmBlockedError('prompt: SAFETY')]],
+    [
+      'mid-stream',
+      [
+        { type: 'text' as const, text: 'Partial' },
+        new LlmBlockedError('SAFETY'),
+      ],
+    ],
+  ])(
+    'marks a safety block %s with reason "blocked" (still CHAT_UNAVAILABLE)',
+    async (_when, chunks) => {
+      const { service } = setup([{ chunks }]);
+      const { events, sink } = recorder();
+
+      await service.stream(user, ask('x'), sink, live());
+
+      expect(terminal(events)).toEqual([
+        {
+          type: 'error',
+          error: {
+            code: 'CHAT_UNAVAILABLE',
+            message:
+              "The assistant couldn't answer that. Please rephrase your message.",
+            details: { reason: 'blocked' },
+          },
+        },
+      ]);
+    },
+  );
+
   it('ends with one error event when chunks stop coming (idle timeout, ST2)', async () => {
     vi.useFakeTimers();
     const stalls: LlmClient = {

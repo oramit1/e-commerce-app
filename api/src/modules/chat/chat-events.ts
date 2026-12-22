@@ -34,3 +34,21 @@ export const STEP_BY_TOOL: Readonly<Record<string, ChatStep>> = {
   summarize_my_orders: 'checking_orders',
   propose_order: 'preparing_proposal',
 };
+
+/** The `data` of the server-sent event for a chat event (its name is the event's type). */
+export function eventData(event: ChatEvent): unknown {
+  switch (event.type) {
+    case 'status':
+      return { step: event.step };
+    case 'products':
+      return { products: event.products };
+    case 'proposal':
+      return { proposal: event.proposal };
+    case 'delta':
+      return { text: event.text };
+    case 'done':
+      return { reply: event.reply };
+    case 'error':
+      return event.error;
+  }
+}

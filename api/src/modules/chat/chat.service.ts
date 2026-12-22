@@ -59,6 +59,15 @@ class ClientDisconnectedError extends Error {
   }
 }
 
+/**
+ * The provider's safety filter stopped the answer. Still 503 CHAT_UNAVAILABLE; on the stream its
+ * error event says `reason: 'blocked'` so the client drops the partial text it already showed.
+ */
+class ChatBlockedError extends ChatUnavailableError {}
+
+/** Added to the stream's error event when the answer was blocked. */
+export const BLOCKED_DETAILS = { reason: 'blocked' } as const;
+
 type ToolCallsChunk = Extract<LlmStreamChunk, { type: 'tool_calls' }>;
 
 /** What one chat turn did; only metadata, so it is safe to log (L7), plus the text and products so far. */
@@ -163,7 +172,13 @@ export class ChatService {
           error instanceof Error ? error.stack : String(error),
         );
       }
-      live.emit({ type: 'error', error: body });
+      live.emit({
+        type: 'error',
+        error:
+          error instanceof ChatBlockedError
+            ? { ...body, details: BLOCKED_DETAILS }
+            : body,
+      });
     }
   }
 
@@ -191,7 +206,9 @@ export class ChatService {
       if (error instanceof LlmError) {
         outcome = `llm_error:${error.name}`;
         if (error instanceof LlmUnavailableError) httpStatus = error.status;
-        throw new ChatUnavailableError(friendlyMessage(error));
+        throw error instanceof LlmBlockedError
+          ? new ChatBlockedError(friendlyMessage(error))
+          : new ChatUnavailableError(friendlyMessage(error));
       }
       throw error;
     } finally {

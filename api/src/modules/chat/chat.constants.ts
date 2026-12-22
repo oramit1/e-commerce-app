@@ -16,6 +16,8 @@ export interface ChatTimeouts {
 
 /** Once a model stream has started, chunks come quickly; a longer silence means it stalled. */
 export const STREAM_IDLE_TIMEOUT_MS = 15_000;
+/** A comment line on open event streams, so idle connections aren't cut while a tool runs. */
+export const SSE_HEARTBEAT_MS = 15_000;
 /** Between rounds of streamed text, so two rounds don't run together in the reply. */
 export const ROUND_TEXT_SEPARATOR = '\n\n';
 
