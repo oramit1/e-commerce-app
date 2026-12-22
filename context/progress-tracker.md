@@ -9,7 +9,7 @@
 - **Branch:** `feature/f9-streaming`
 - **Spec:** `context/features/f9-streaming.md`
 - **Approved choices:** loop uses only `LlmClient.generateStream` (`generate` removed; timeout/budget unit tests keep identical assertions, only stubbing changes); the interceptor's 401 handling is exported and reused by `ChatApi` (no behavior change); no compression in `app.setup.ts`, so no change there.
-- **Steps:** 1 docs ✅ · 2+3 API model streaming + one loop with events ✅ (one commit: adding `generateStream` broke the `generate` stubs, so the switch had to land together) · 4 API `POST /chat/stream` + SSE writer + e2e ✅ · 5 web SSE parser + `ChatApi.stream` · 6 web store + UI · 7 visual check, manual Gemini (≤ 5, ask first), wrap-up
+- **Steps:** 1 docs ✅ · 2+3 API model streaming + one loop with events ✅ (one commit: adding `generateStream` broke the `generate` stubs, so the switch had to land together) · 4 API `POST /chat/stream` + SSE writer + e2e ✅ · 5 web SSE parser + `ChatApi.stream` ✅ · 6 web store + UI · 7 visual check, manual Gemini (≤ 5, ask first), wrap-up
 - **User addition (2026-12-22):** a safety block ends the stream with `error` `CHAT_UNAVAILABLE` + `details: { reason: 'blocked' }` (stream only; `POST /chat` JSON unchanged). In step 6 the store must REMOVE that message's partial text and show the normal unavailable message (other errors keep partial text); needs a store test.
 - **Next action:** step 5 (web SSE parser + `ChatApi.stream`)
 
@@ -53,6 +53,7 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 | 2026-12-22 | F9: text from every round is streamed; rounds are joined with a blank line (`ROUND_TEXT_SEPARATOR`) in the deltas and in `reply` | A round is only known to be the last when it ends; "Let me check." + answer must not run together |
 | 2026-12-22 | F9: blocked reason via a chat-module `ChatBlockedError extends ChatUnavailableError`; `stream()` adds `details: { reason: 'blocked' }` | `common/errors` is outside F9's allowed files; `/chat` JSON stays the same |
 | 2026-12-22 | F9: `SseWriter` (headers + flush on open, `: ping` every `SSE_HEARTBEAT_MS` = 15 s, `res.on('close')` + `!writableEnded` → abort signal, no writes after close); controller consumes the rate limit before opening it | ST3: everything that can fail as JSON runs before the first header |
+| 2026-12-22 | F9 web: `ChatApi.stream()` uses `fetch` + `ReadableStream` (not `HttpClient`); failures before the stream are `HttpErrorResponse` (JSON body, status 0 for network/early end), 401 → shared `handleUnauthorized`, 404 or no body → falls back to `POST /chat` as events | `HttpClient` can't hand over a streamed body; the store keeps one error mapping for both endpoints |
 | 2026-12-22 | F9: `ChatService.stream()` maps errors with `AllExceptionsFilter.map()` (public) | Same `{ code, message, details }` as JSON responses, no second mapping |
 | 2026-12-21 | F8: chat cleared only on explicit logout (`ChatStore.forgetUser` in `App.logout`); a 401 only drops the user from memory | Spec: 401 keeps history; logout must not leak it to the next user |
 | 2026-12-21 | F8: proposal card adds a `cancelling` state; non-409 confirm/cancel failures return to `open` with a notice | Both endpoints are idempotent, so retrying is safe; result of a network failure is unknown |
