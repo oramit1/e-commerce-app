@@ -92,3 +92,10 @@
     </main>
   </mat-sidenav-content>
 </mat-sidenav-container>
+
+@if (canShop()) {
+  <!-- Deferred like the cart drawer: the assistant's code loads after first paint. -->
+  @defer (on idle) {
+    <app-chat-launcher />
+  }
+}
