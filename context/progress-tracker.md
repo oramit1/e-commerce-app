@@ -9,8 +9,8 @@
 - **Branch:** `feature/f9-streaming`
 - **Spec:** `context/features/f9-streaming.md`
 - **Approved choices:** loop uses only `LlmClient.generateStream` (`generate` removed; timeout/budget unit tests keep identical assertions, only stubbing changes); the interceptor's 401 handling is exported and reused by `ChatApi` (no behavior change); no compression in `app.setup.ts`, so no change there.
-- **Steps:** 1 docs ✅ · 2 API model streaming (chunks, Mock, Gemini) · 3 API one loop + event sink · 4 API `POST /chat/stream` + SSE writer + e2e · 5 web SSE parser + `ChatApi.stream` · 6 web store + UI · 7 visual check, manual Gemini (≤ 5, ask first), wrap-up
-- **Next action:** step 2
+- **Steps:** 1 docs ✅ · 2+3 API model streaming + one loop with events ✅ (one commit: adding `generateStream` broke the `generate` stubs, so the switch had to land together) · 4 API `POST /chat/stream` + SSE writer + e2e · 5 web SSE parser + `ChatApi.stream` · 6 web store + UI · 7 visual check, manual Gemini (≤ 5, ask first), wrap-up
+- **Next action:** step 4
 
 ## Roadmap
 | # | Feature | Scope | Status |
@@ -48,6 +48,9 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 | 2026-12-21 | Dev model: `gemini-3.5-flash-lite` (user set it in `.env`) | 3.8 Flash was too slow for the 15 s timeout (rounds timed out); Flash-Lite answers rounds in < 1 s |
 | 2026-12-21 | Chat deadlines are config: `LLM_CALL_TIMEOUT_MS` = 30000 per model call, `CHAT_TURN_BUDGET_MS` = 60000 per turn; budget spent → loop stops, no further tools, 503 | One slow call can't eat a whole turn, and a turn can't run past what a browser waits for |
 | 2026-12-21 | Gemini thinking = lowest level the model accepts (`minThinkingLevel`): `MINIMAL` for 3.x Flash / Flash-Lite, `LOW` for `gemini-3.8-flash` and 3.x Pro | Latency; per the docs 3.x can't turn thinking off |
+| 2026-12-22 | F9: streamed Gemini rounds keep every chunk's `Content` in order, unchanged, as `providerData` (a list) and replay them as consecutive model turns | Docs don't cover signatures in streamed `generateContent`; this is what the SDK's own `Chat.sendMessageStream` records (`processStreamResponse` → `recordHistory`) |
+| 2026-12-22 | F9: text from every round is streamed; rounds are joined with a blank line (`ROUND_TEXT_SEPARATOR`) in the deltas and in `reply` | A round is only known to be the last when it ends; "Let me check." + answer must not run together |
+| 2026-12-22 | F9: `ChatService.stream()` maps errors with `AllExceptionsFilter.map()` (public) | Same `{ code, message, details }` as JSON responses, no second mapping |
 | 2026-12-21 | F8: chat cleared only on explicit logout (`ChatStore.forgetUser` in `App.logout`); a 401 only drops the user from memory | Spec: 401 keeps history; logout must not leak it to the next user |
 | 2026-12-21 | F8: proposal card adds a `cancelling` state; non-409 confirm/cancel failures return to `open` with a notice | Both endpoints are idempotent, so retrying is safe; result of a network failure is unknown |
 | 2026-12-21 | F8: assistant replies are cut to 2000 chars in the history sent to `/chat` | API DTO caps content at 2000; a long reply would otherwise break every later request |
@@ -74,7 +77,8 @@ F7 depends on F6 (the `propose_order` tool uses `ProposalsService`).
 - `white-space: pre-wrap` shows template whitespace: keep `{{ text }}` tight inside its element.
 - Web visual checks: stub `/chat` and `/order-proposals/*` with CDP `Fetch.requestPaused` (answer the CORS preflight too); no quota, no DB changes.
 - **Gemini thinking (docs checked 2026-12-21, aistudio.google.com/docs/thinking; ai.google.dev redirects there):** 3.x uses `thinkingLevel` (`thinkingBudget` is to be replaced); thinking can't be turned off, `minimal` is "near-off". `gemini-3.5-flash-lite` defaults to `minimal`; `gemini-3.8-flash` defaults to medium and rejects `minimal` (error). The docs advise `medium`/`high` on Flash-Lite for tool-calling agents ("prevent premature tool termination"): if the model stops calling tools, raise it to `low` first. SDK: `config.thinkingConfig.thinkingLevel` with `ThinkingLevel` (docs only show the Interactions API; the installed `.d.ts` confirms the field).
-- The chat log line has `roundMs=` (each model call) and `httpStatus=` (when Gemini returned one); still no message content.
+- F9 chat loop: first chunk within min(`LLM_CALL_TIMEOUT_MS`, budget left), later chunks within min(`STREAM_IDLE_TIMEOUT_MS` = 15 s, budget left); a client disconnect (abort signal) rejects the wait, aborts the provider call and stops before any further tool.
+- The chat log line has `firstTokenMs=`, `roundMs=` (each model call) and `httpStatus=` (when Gemini returned one); still no message content.
 - The dev seed has no mugs: the spec's example prompts about mugs get a "none found" answer; use a seeded product for manual checks.
 - Chat e2e: one shared `MockLlmClient`, `reset()` in `beforeEach`, then `enqueue(...)` the script; assert what the model received via `llm.requests`.
 

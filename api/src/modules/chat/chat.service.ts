@@ -1,16 +1,24 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { AuthUser } from '../../common/auth/auth-user.js';
 import { ChatUnavailableError } from '../../common/errors/app-error.js';
+import { AllExceptionsFilter } from '../../common/filters/all-exceptions.filter.js';
 import type { ProposalResponse } from '../proposals/dto/proposal.response.js';
 import {
   CHAT_TIMEOUTS,
   FALLBACK_REPLY,
   MAX_HISTORY_MESSAGES,
-  type ChatTimeouts,
   MAX_PRODUCTS_IN_REPLY,
   MAX_TOOL_CALLS_PER_ROUND,
   MAX_TOOL_ROUNDS,
+  ROUND_TEXT_SEPARATOR,
+  STREAM_IDLE_TIMEOUT_MS,
+  type ChatTimeouts,
 } from './chat.constants.js';
+import {
+  STEP_BY_TOOL,
+  type ChatEvent,
+  type ChatEventSink,
+} from './chat-events.js';
 import { CLOCK, type Clock } from './clock.js';
 import type { ChatProduct } from './dto/chat-product.js';
 import type { ChatMessageDto } from './dto/chat-request.dto.js';
@@ -20,7 +28,7 @@ import {
   type LlmClient,
   type LlmMessage,
   type LlmRequest,
-  type LlmResult,
+  type LlmStreamChunk,
   type ToolCall,
   type ToolResultMessage,
 } from './llm/llm-client.js';
@@ -43,13 +51,29 @@ export const TOO_MANY_CALLS_ERROR = `Too many tool calls in one step; at most ${
 export const SECOND_PROPOSAL_ERROR =
   'A proposal was already created in this reply. Only one proposal per reply.';
 
-/** What one /chat request did; only metadata, so it is safe to log (L7). */
+/** The client went away mid-turn (stream only): stop everything, write nothing more. */
+class ClientDisconnectedError extends Error {
+  constructor() {
+    super('The client disconnected');
+    this.name = 'ClientDisconnectedError';
+  }
+}
+
+type ToolCallsChunk = Extract<LlmStreamChunk, { type: 'tool_calls' }>;
+
+/** What one chat turn did; only metadata, so it is safe to log (L7), plus the text and products so far. */
 class Turn {
+  constructor(readonly startedAt: number) {}
+
   rounds = 0;
   tokens = 0;
   /** Duration of each model call, in order. */
   readonly roundMs: number[] = [];
   readonly toolNames: string[] = [];
+  /** From the start of the turn to the first text chunk. */
+  firstTokenMs: number | undefined;
+  fellBack = false;
+  text = '';
   products: ChatProduct[] = [];
   proposal: ProposalResponse | undefined;
 
@@ -63,14 +87,38 @@ class Turn {
   }
 }
 
+/** Builds the POST /chat response from the turn's events. */
+class ReplyCollector implements ChatEventSink {
+  private reply = '';
+  private products: ChatProduct[] = [];
+  private proposal: ProposalResponse | undefined;
+
+  emit(event: ChatEvent): void {
+    if (event.type === 'products') this.products = event.products;
+    if (event.type === 'proposal') this.proposal = event.proposal;
+    if (event.type === 'done') this.reply = event.reply;
+  }
+
+  response(): ChatResponse {
+    return {
+      reply: this.reply,
+      ...(this.products.length > 0 ? { products: this.products } : {}),
+      ...(this.proposal ? { proposal: this.proposal } : {}),
+    };
+  }
+}
+
 /**
- * The tool-calling loop (architecture §9.4). The model only sees text history plus this request's
- * own tool calls; it never sees emails or user ids, and it can only propose orders.
+ * The tool-calling loop (architecture §9.4), shared by POST /chat and POST /chat/stream: it emits
+ * events, and each endpoint decides what to do with them. The model only sees text history plus
+ * this request's own tool calls; it never sees emails or user ids, and it can only propose orders.
  * No database transaction is open while the model is called: each tool runs its own queries.
  */
 @Injectable()
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
+  /** The same error mapping as every JSON response, for errors sent as stream events. */
+  private readonly errorMapper = new AllExceptionsFilter();
 
   constructor(
     @Inject(LLM_CLIENT) private readonly llm: LlmClient,
@@ -79,33 +127,79 @@ export class ChatService {
     @Inject(CHAT_TIMEOUTS) private readonly timeouts: ChatTimeouts,
   ) {}
 
+  /** POST /chat: the whole turn as one response. LLM failures throw 503 CHAT_UNAVAILABLE. */
   async reply(
     user: AuthUser,
     messages: readonly ChatMessageDto[],
   ): Promise<ChatResponse> {
+    const collector = new ReplyCollector();
+    await this.runTurn(user, messages, collector, new AbortController().signal);
+    return collector.response();
+  }
+
+  /**
+   * POST /chat/stream: every event goes to the sink as it happens, ending with exactly one `done`
+   * or `error`. Never throws (the response has already started). Once `signal` aborts (the client
+   * went away), nothing more is emitted and no further tools run.
+   */
+  async stream(
+    user: AuthUser,
+    messages: readonly ChatMessageDto[],
+    sink: ChatEventSink,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const live: ChatEventSink = {
+      emit: (event) => {
+        if (!signal.aborted) sink.emit(event);
+      },
+    };
+    try {
+      await this.runTurn(user, messages, live, signal);
+    } catch (error) {
+      const { status, body } = this.errorMapper.map(error);
+      if (status >= 500 && !(error instanceof ChatUnavailableError)) {
+        this.logger.error(
+          'POST /chat/stream failed',
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
+      live.emit({ type: 'error', error: body });
+    }
+  }
+
+  private async runTurn(
+    user: AuthUser,
+    messages: readonly ChatMessageDto[],
+    sink: ChatEventSink,
+    signal: AbortSignal,
+  ): Promise<void> {
     const startedAt = this.clock.now();
-    const deadline = startedAt + this.timeouts.turnBudgetMs;
-    const turn = new Turn();
-    let outcome = 'fallback';
+    const turn = new Turn(startedAt);
+    let outcome = 'error';
     let httpStatus: number | undefined;
     try {
-      const response = await this.runLoop(user, messages, turn, deadline);
-      outcome = response.reply === FALLBACK_REPLY ? 'fallback' : 'reply';
-      return response;
+      sink.emit({ type: 'status', step: 'thinking' });
+      const deadline = startedAt + this.timeouts.turnBudgetMs;
+      await this.runLoop(user, messages, turn, sink, { deadline, signal });
+      sink.emit({ type: 'done', reply: turn.text.trim() });
+      outcome = turn.fellBack ? 'fallback' : 'reply';
     } catch (error) {
+      if (error instanceof ClientDisconnectedError || signal.aborted) {
+        outcome = 'client_disconnected';
+        throw error;
+      }
       if (error instanceof LlmError) {
         outcome = `llm_error:${error.name}`;
         if (error instanceof LlmUnavailableError) httpStatus = error.status;
         throw new ChatUnavailableError(friendlyMessage(error));
       }
-      outcome = 'error';
       throw error;
     } finally {
       // Metadata only: never message content or tool data (L7).
       this.logger.log(
         `chat userId=${user.id} rounds=${turn.rounds} roundMs=${turn.roundMs.join(',') || '-'} ` +
-          `tools=${turn.toolNames.join(',') || '-'} tokens=${turn.tokens} ` +
-          `durationMs=${this.clock.now() - startedAt} outcome=${outcome}` +
+          `firstTokenMs=${turn.firstTokenMs ?? '-'} tools=${turn.toolNames.join(',') || '-'} ` +
+          `tokens=${turn.tokens} durationMs=${this.clock.now() - startedAt} outcome=${outcome}` +
           (httpStatus === undefined ? '' : ` httpStatus=${httpStatus}`),
       );
     }
@@ -115,8 +209,9 @@ export class ChatService {
     user: AuthUser,
     messages: readonly ChatMessageDto[],
     turn: Turn,
-    deadline: number,
-  ): Promise<ChatResponse> {
+    sink: ChatEventSink,
+    limits: { deadline: number; signal: AbortSignal },
+  ): Promise<void> {
     // Only text from the client; tool calls exist only inside this request (S8).
     const history: LlmMessage[] = messages
       .slice(-MAX_HISTORY_MESSAGES)
@@ -130,66 +225,139 @@ export class ChatService {
 
     for (let round = 1; round <= MAX_TOOL_ROUNDS; round += 1) {
       turn.rounds = round;
-      const roundStartedAt = this.clock.now();
-      const result = await this.generate(
+      const toolCalls = await this.runRound(
         { system, messages: history, tools },
-        deadline,
-      ).finally(() => turn.roundMs.push(this.clock.now() - roundStartedAt));
-      turn.tokens += result.usage.totalTokens;
-      if (result.type === 'text') {
-        return toResponse(result.text, turn);
+        turn,
+        sink,
+        limits,
+      );
+      if (!toolCalls) {
+        return;
       }
-      // Out of time: no further tools (and so no proposal) once the budget is spent.
-      if (this.clock.now() >= deadline) {
-        throw new ChatTurnBudgetError();
-      }
-      const results = await this.runCalls(result.calls, user, turn);
+      // Out of time or nobody listening: no further tools (and so no proposal).
+      this.throwIfStopped(limits);
+      const results = await this.runCalls(
+        toolCalls.calls,
+        user,
+        turn,
+        sink,
+        limits.signal,
+      );
       history.push(
         {
           role: 'assistant',
-          toolCalls: result.calls,
-          providerData: result.providerData,
+          toolCalls: toolCalls.calls,
+          providerData: toolCalls.providerData,
         },
         { role: 'tool', results },
       );
     }
-    return toResponse(FALLBACK_REPLY, turn); // S5
+    this.appendText(FALLBACK_REPLY, turn, sink); // S5
+    turn.fellBack = true;
   }
 
   /**
-   * One model call. Its deadline is the call timeout or what is left of the turn budget,
-   * whichever comes first. The race makes it hold even if a client ignores the abort signal.
+   * One streamed model call. Text is emitted as it arrives, in every round: a round is only known
+   * to be the last one when it ends without tool calls. Returns the round's tool calls, if any.
    */
-  private async generate(
+  private async runRound(
     request: LlmRequest,
-    turnDeadline: number,
-  ): Promise<LlmResult> {
-    const remainingMs = turnDeadline - this.clock.now();
-    if (remainingMs <= 0) {
-      throw new ChatTurnBudgetError();
-    }
-    const budgetLimited = remainingMs < this.timeouts.callTimeoutMs;
+    turn: Turn,
+    sink: ChatEventSink,
+    limits: { deadline: number; signal: AbortSignal },
+  ): Promise<ToolCallsChunk | undefined> {
+    const startedAt = this.clock.now();
     const controller = new AbortController();
+    const chunks = this.llm
+      .generateStream(request, controller.signal)
+      [Symbol.asyncIterator]();
+    let toolCalls: ToolCallsChunk | undefined;
+    let roundHasText = false;
+    try {
+      // The first chunk may take a whole call timeout; after that, chunks come quickly.
+      let limitMs = this.timeouts.callTimeoutMs;
+      for (;;) {
+        const next = await this.nextChunk(chunks, limitMs, controller, limits);
+        limitMs = STREAM_IDLE_TIMEOUT_MS;
+        if (next.done) break;
+        const chunk = next.value;
+        if (chunk.type === 'text' && chunk.text) {
+          if (!roundHasText && turn.text) {
+            this.appendText(ROUND_TEXT_SEPARATOR, turn, sink);
+          }
+          roundHasText = true;
+          turn.firstTokenMs ??= this.clock.now() - turn.startedAt;
+          this.appendText(chunk.text, turn, sink);
+        } else if (chunk.type === 'tool_calls') {
+          toolCalls = chunk;
+        } else if (chunk.type === 'usage') {
+          turn.tokens += chunk.usage.totalTokens;
+        }
+      }
+    } finally {
+      turn.roundMs.push(this.clock.now() - startedAt);
+    }
+    if (!toolCalls && !roundHasText) {
+      throw new LlmBlockedError('empty: no text and no tool calls');
+    }
+    return toolCalls;
+  }
+
+  /**
+   * The next chunk, within `limitMs` or what is left of the turn budget, whichever comes first.
+   * The race makes the deadline hold even if a client ignores the abort signal.
+   */
+  private async nextChunk(
+    chunks: AsyncIterator<LlmStreamChunk>,
+    limitMs: number,
+    controller: AbortController,
+    limits: { deadline: number; signal: AbortSignal },
+  ): Promise<IteratorResult<LlmStreamChunk>> {
+    this.throwIfStopped(limits);
+    const remainingMs = limits.deadline - this.clock.now();
+    const budgetLimited = remainingMs < limitMs;
     let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
+    let onDisconnect: (() => void) | undefined;
+    const stop = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(
-        () => {
-          controller.abort();
+        () =>
           reject(
             budgetLimited ? new ChatTurnBudgetError() : new LlmTimeoutError(),
-          );
-        },
-        Math.min(remainingMs, this.timeouts.callTimeoutMs),
+          ),
+        Math.min(remainingMs, limitMs),
       );
+      onDisconnect = () => reject(new ClientDisconnectedError());
+      limits.signal.addEventListener('abort', onDisconnect, { once: true });
     });
     try {
-      return await Promise.race([
-        this.llm.generate(request, controller.signal),
-        timeout,
-      ]);
+      return await Promise.race([chunks.next(), stop]);
+    } catch (error) {
+      // Stop the provider call; the stream is abandoned.
+      controller.abort();
+      void chunks.return?.()?.catch(() => undefined);
+      throw error;
     } finally {
       clearTimeout(timer);
+      if (onDisconnect)
+        limits.signal.removeEventListener('abort', onDisconnect);
     }
+  }
+
+  private throwIfStopped(limits: {
+    deadline: number;
+    signal: AbortSignal;
+  }): void {
+    if (limits.signal.aborted) {
+      throw new ClientDisconnectedError();
+    }
+    if (this.clock.now() >= limits.deadline) {
+      throw new ChatTurnBudgetError();
+    }
+  }
+
+  private appendText(text: string, turn: Turn, sink: ChatEventSink): void {
+    turn.text += text;
+    sink.emit({ type: 'delta', text });
   }
 
   /** Sequential on purpose: at most one proposal per reply needs a defined order. */
@@ -197,10 +365,15 @@ export class ChatService {
     calls: readonly ToolCall[],
     user: AuthUser,
     turn: Turn,
+    sink: ChatEventSink,
+    signal: AbortSignal,
   ): Promise<ToolResultMessage[]> {
     const results: ToolResultMessage[] = [];
     for (const [index, call] of calls.entries()) {
-      const result = await this.runCall(call, index, user, turn);
+      if (signal.aborted) {
+        throw new ClientDisconnectedError();
+      }
+      const result = await this.runCall(call, index, user, turn, sink);
       results.push({
         ...(call.id === undefined ? {} : { callId: call.id }),
         name: call.name,
@@ -215,6 +388,7 @@ export class ChatService {
     index: number,
     user: AuthUser,
     turn: Turn,
+    sink: ChatEventSink,
   ): Promise<ToolResult> {
     if (index >= MAX_TOOL_CALLS_PER_ROUND) {
       return fail(TOO_MANY_CALLS_ERROR);
@@ -222,22 +396,20 @@ export class ChatService {
     if (call.name === PROPOSE_ORDER_TOOL && turn.proposal) {
       return fail(SECOND_PROPOSAL_ERROR); // S6
     }
+    const step = STEP_BY_TOOL[call.name];
+    if (step) sink.emit({ type: 'status', step });
     turn.toolNames.push(call.name);
     const result = await this.tools.run(call, user);
-    if (result.ok) {
-      if (result.products) turn.addProducts(result.products);
-      if (result.proposal) turn.proposal = result.proposal;
+    if (result.ok && result.products) {
+      turn.addProducts(result.products);
+      sink.emit({ type: 'products', products: turn.products });
+    }
+    if (result.ok && result.proposal) {
+      turn.proposal = result.proposal;
+      sink.emit({ type: 'proposal', proposal: result.proposal });
     }
     return result;
   }
-}
-
-function toResponse(reply: string, turn: Turn): ChatResponse {
-  return {
-    reply,
-    ...(turn.products.length > 0 ? { products: turn.products } : {}),
-    ...(turn.proposal ? { proposal: turn.proposal } : {}),
-  };
 }
 
 /** Shown to the customer; the technical reason goes only to the logs. */

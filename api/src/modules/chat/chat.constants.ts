@@ -14,6 +14,11 @@ export interface ChatTimeouts {
   turnBudgetMs: number;
 }
 
+/** Once a model stream has started, chunks come quickly; a longer silence means it stalled. */
+export const STREAM_IDLE_TIMEOUT_MS = 15_000;
+/** Between rounds of streamed text, so two rounds don't run together in the reply. */
+export const ROUND_TEXT_SEPARATOR = '\n\n';
+
 /** Per user, per API instance (L6): at most this many messages in the window. */
 export const CHAT_RATE_LIMIT = 10;
 export const CHAT_RATE_WINDOW_MS = 60_000;

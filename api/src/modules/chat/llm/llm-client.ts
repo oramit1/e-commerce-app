@@ -7,7 +7,14 @@
 export const LLM_CLIENT = Symbol('LLM_CLIENT');
 
 export interface LlmClient {
-  generate(request: LlmRequest, signal: AbortSignal): Promise<LlmResult>;
+  /**
+   * One model call, streamed: text chunks as they arrive, then the round's complete tool calls
+   * (if any), then the token usage. Aborting the signal stops the stream.
+   */
+  generateStream(
+    request: LlmRequest,
+    signal: AbortSignal,
+  ): AsyncIterable<LlmStreamChunk>;
 }
 
 /** A JSON-schema object describing a tool's arguments. */
@@ -58,6 +65,7 @@ export interface TokenUsage {
   totalTokens: number;
 }
 
+/** A whole answer of one call (used to script the mock; streamed as one chunk). */
 export type LlmResult =
   | { type: 'text'; text: string; usage: TokenUsage }
   | {
@@ -67,3 +75,14 @@ export type LlmResult =
       /** Copy unchanged onto the assistant tool-call message that goes back to the model. */
       providerData?: unknown;
     };
+
+export type LlmStreamChunk =
+  | { type: 'text'; text: string }
+  | {
+      type: 'tool_calls';
+      /** Complete calls only; a client never emits a partial call. */
+      calls: ToolCall[];
+      /** Copy unchanged onto the assistant tool-call message that goes back to the model. */
+      providerData?: unknown;
+    }
+  | { type: 'usage'; usage: TokenUsage };

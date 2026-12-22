@@ -6,9 +6,11 @@ import { OrderStatus } from '../orders/entities/order-status.enum.js';
 import type { ProposalResponse } from '../proposals/dto/proposal.response.js';
 import { ProposalStatus } from '../proposals/entities/proposal-status.enum.js';
 import { UserRole } from '../users/entities/user-role.enum.js';
+import type { ChatEvent } from './chat-events.js';
 import {
   FALLBACK_REPLY,
   MAX_TOOL_ROUNDS,
+  STREAM_IDLE_TIMEOUT_MS,
   type ChatTimeouts,
 } from './chat.constants.js';
 import {
@@ -21,6 +23,7 @@ import type {
   LlmClient,
   LlmMessage,
   LlmResult,
+  LlmStreamChunk,
   ToolCall,
 } from './llm/llm-client.js';
 import {
@@ -29,7 +32,7 @@ import {
   LlmTimeoutError,
   LlmUnavailableError,
 } from './llm/llm-errors.js';
-import { MockLlmClient } from './llm/mock.client.js';
+import { MockLlmClient, type MockScriptStep } from './llm/mock.client.js';
 import type { CatalogPort, CatalogProduct } from './ports/catalog.port.js';
 import type { OrdersPort } from './ports/orders.port.js';
 import type { ProposalsPort } from './ports/proposals.port.js';
@@ -92,10 +95,20 @@ const calls = (
 });
 const ask = (content: string): ChatMessageDto[] => [{ role: 'user', content }];
 
+/** A whole result as the chunks a client streams for it. */
+async function* streamOf(result: LlmResult): AsyncGenerator<LlmStreamChunk> {
+  yield await Promise.resolve(
+    result.type === 'text'
+      ? { type: 'text' as const, text: result.text }
+      : { type: 'tool_calls' as const, calls: result.calls },
+  );
+  yield { type: 'usage', usage: result.usage };
+}
+
 const TIMEOUTS: ChatTimeouts = { callTimeoutMs: 30_000, turnBudgetMs: 60_000 };
 
 function setup(
-  script: (LlmResult | Error)[],
+  script: MockScriptStep[],
   llm?: LlmClient,
   clock: { now(): number } = { now: () => NOW },
   timeouts: ChatTimeouts = TIMEOUTS,
@@ -362,9 +375,9 @@ describe('ChatService.reply', () => {
     let now = NOW;
     const search = { name: 'search_products', args: { query: 'mug' } };
     const slow: LlmClient = {
-      generate: () => {
+      async *generateStream() {
         now += 40_000;
-        return Promise.resolve(calls(search));
+        yield* streamOf(calls(search));
       },
     };
     const { service, catalog } = setup([], slow, { now: () => now });
@@ -388,13 +401,15 @@ describe('ChatService.reply', () => {
     // Round 1 takes 25 s. Round 2 hangs: with a 45 s budget only 20 s are left, which is less
     // than the 30 s call timeout, so the call is cut at 45 s as a budget error.
     const slow: LlmClient = {
-      generate: () => {
+      async *generateStream() {
         generated += 1;
-        return generated === 1
-          ? new Promise((resolve) =>
-              setTimeout(() => resolve(calls(search)), 25_000),
-            )
-          : new Promise<LlmResult>(() => undefined);
+        const result =
+          generated === 1
+            ? await new Promise<LlmResult>((resolve) =>
+                setTimeout(() => resolve(calls(search)), 25_000),
+              )
+            : await new Promise<LlmResult>(() => undefined);
+        yield* streamOf(result);
       },
     };
     const { service } = setup(
@@ -422,9 +437,9 @@ describe('ChatService.reply', () => {
     vi.useFakeTimers();
     let receivedSignal: AbortSignal | undefined;
     const hanging: LlmClient = {
-      generate: (_request, signal) => {
+      async *generateStream(_request, signal) {
         receivedSignal = signal;
-        return new Promise<LlmResult>(() => undefined);
+        yield* streamOf(await new Promise<LlmResult>(() => undefined));
       },
     };
     const { service } = setup([], hanging);
@@ -434,5 +449,324 @@ describe('ChatService.reply', () => {
     await vi.advanceTimersByTimeAsync(TIMEOUTS.callTimeoutMs);
     await assertion;
     expect(receivedSignal?.aborted).toBe(true);
+  });
+});
+
+/** Records every event the turn emits, in order. */
+function recorder() {
+  const events: ChatEvent[] = [];
+  return { events, sink: { emit: (event: ChatEvent) => events.push(event) } };
+}
+const terminal = (events: ChatEvent[]) =>
+  events.filter((e) => e.type === 'done' || e.type === 'error');
+
+describe('ChatService.stream', () => {
+  let logs: ReturnType<typeof vi.spyOn>;
+  const live = () => new AbortController().signal;
+  const items = [{ productId: product(1).id, quantity: 2 }];
+
+  beforeEach(() => {
+    logs = vi
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('emits the steps, products, proposal and text in order, then one done', async () => {
+    const { service } = setup([
+      calls({ name: 'search_products', args: { query: 'mug' } }),
+      calls({ name: 'propose_order', args: { items } }),
+      {
+        chunks: [
+          { type: 'text', text: 'Please review ' },
+          { type: 'text', text: 'the card.' },
+        ],
+      },
+    ]);
+    const { events, sink } = recorder();
+
+    await service.stream(user, ask('buy 2 mugs'), sink, live());
+
+    expect(
+      events.map((e) => (e.type === 'status' ? `status:${e.step}` : e.type)),
+    ).toEqual([
+      'status:thinking',
+      'status:searching_products',
+      'products',
+      'status:preparing_proposal',
+      'proposal',
+      'delta',
+      'delta',
+      'done',
+    ]);
+    expect(events.at(-1)).toEqual({
+      type: 'done',
+      reply: 'Please review the card.',
+    });
+    expect(events.find((e) => e.type === 'proposal')).toEqual({
+      type: 'proposal',
+      proposal,
+    });
+  });
+
+  it('sends the full product list each time, newest first (the client replaces it)', async () => {
+    const { service, catalog } = setup([
+      calls({ name: 'search_products', args: { query: 'a' } }),
+      calls({ name: 'search_products', args: { query: 'b' } }),
+      text('Done.'),
+    ]);
+    catalog.search
+      .mockResolvedValueOnce([product(1), product(2)])
+      .mockResolvedValueOnce([product(3), product(1)]);
+    const { events, sink } = recorder();
+
+    await service.stream(user, ask('x'), sink, live());
+
+    const lists = events.flatMap((e) =>
+      e.type === 'products' ? [e.products.map((p) => p.name)] : [],
+    );
+    expect(lists).toEqual([
+      ['Mug 1', 'Mug 2'],
+      ['Mug 3', 'Mug 1', 'Mug 2'],
+    ]);
+  });
+
+  it('streams text that comes before a tool call in the same round, and keeps going (ST7)', async () => {
+    const { service, catalog } = setup([
+      {
+        chunks: [
+          { type: 'text', text: 'Let me check.' },
+          {
+            type: 'tool_calls',
+            calls: [{ name: 'search_products', args: { query: 'mug' } }],
+          },
+        ],
+      },
+      text('Two mugs.'),
+    ]);
+    const { events, sink } = recorder();
+
+    await service.stream(user, ask('mugs?'), sink, live());
+
+    expect(catalog.search).toHaveBeenCalledTimes(1);
+    const deltas = events.flatMap((e) => (e.type === 'delta' ? [e.text] : []));
+    expect(deltas).toEqual(['Let me check.', '\n\n', 'Two mugs.']);
+    expect(events.at(-1)).toEqual({
+      type: 'done',
+      reply: 'Let me check.\n\nTwo mugs.',
+    });
+  });
+
+  it('POST /chat returns the same joined text as the stream', async () => {
+    const script = () => [
+      {
+        chunks: [
+          { type: 'text' as const, text: 'Let me check.' },
+          {
+            type: 'tool_calls' as const,
+            calls: [
+              { name: 'get_product', args: { productId: product(3).id } },
+            ],
+          },
+        ],
+      },
+      text('Found it.'),
+    ];
+    const { events, sink } = recorder();
+    await setup(script()).service.stream(user, ask('x'), sink, live());
+    const response = await setup(script()).service.reply(user, ask('x'));
+
+    expect(response.reply).toBe('Let me check.\n\nFound it.');
+    expect(events.at(-1)).toEqual({ type: 'done', reply: response.reply });
+  });
+
+  it('ends with one error event when the model fails mid-stream, after the partial text (ST2)', async () => {
+    const { service } = setup([
+      {
+        chunks: [
+          { type: 'text', text: 'Partial' },
+          new LlmUnavailableError(503),
+        ],
+      },
+    ]);
+    const { events, sink } = recorder();
+
+    await expect(
+      service.stream(user, ask('x'), sink, live()),
+    ).resolves.toBeUndefined();
+
+    expect(events.map((e) => e.type)).toEqual(['status', 'delta', 'error']);
+    expect(events.at(-1)).toEqual({
+      type: 'error',
+      error: {
+        code: 'CHAT_UNAVAILABLE',
+        message:
+          'The assistant is unavailable right now. Please try again in a moment.',
+      },
+    });
+  });
+
+  it('ends with one error event when chunks stop coming (idle timeout, ST2)', async () => {
+    vi.useFakeTimers();
+    const stalls: LlmClient = {
+      async *generateStream() {
+        yield { type: 'text', text: 'Hel' };
+        await new Promise(() => undefined);
+      },
+    };
+    const { service } = setup([], stalls, { now: () => Date.now() });
+    const { events, sink } = recorder();
+
+    const done = service.stream(user, ask('x'), sink, live());
+    await vi.advanceTimersByTimeAsync(STREAM_IDLE_TIMEOUT_MS - 1);
+    expect(terminal(events)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+
+    expect(terminal(events)).toEqual([
+      {
+        type: 'error',
+        error: {
+          code: 'CHAT_UNAVAILABLE',
+          message: 'The assistant took too long to answer. Please try again.',
+        },
+      },
+    ]);
+  });
+
+  it('maps unexpected errors to INTERNAL_ERROR without details (ST2)', async () => {
+    const broken: LlmClient = {
+      generateStream: () => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            Promise.reject(new Error('db password leaked in message')),
+        }),
+      }),
+    };
+    const { service } = setup([], broken);
+    const { events, sink } = recorder();
+
+    await service.stream(user, ask('x'), sink, live());
+
+    expect(terminal(events)).toEqual([
+      {
+        type: 'error',
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: 'An unexpected error occurred',
+        },
+      },
+    ]);
+  });
+
+  it('stops on disconnect: the model call is aborted, no tools run, nothing more is emitted (ST1)', async () => {
+    const controller = new AbortController();
+    let modelSignal: AbortSignal | undefined;
+    const slow: LlmClient = {
+      async *generateStream(_request, signal) {
+        modelSignal = signal;
+        yield { type: 'text', text: 'Searching' };
+        await new Promise(() => undefined); // the client leaves while the model is still working
+      },
+    };
+    const { service, catalog } = setup([], slow);
+    const { events, sink } = recorder();
+
+    const done = service.stream(user, ask('x'), sink, controller.signal);
+    await vi.waitFor(() =>
+      expect(events.some((e) => e.type === 'delta')).toBe(true),
+    );
+    controller.abort();
+    await done;
+
+    expect(modelSignal?.aborted).toBe(true);
+    expect(catalog.search).not.toHaveBeenCalled();
+    expect(events.map((e) => e.type)).toEqual(['status', 'delta']);
+    expect(String(logs.mock.calls[0]?.[0])).toContain(
+      'outcome=client_disconnected',
+    );
+  });
+
+  it('runs no tools that the model asked for once the client is gone (ST1)', async () => {
+    const controller = new AbortController();
+    const asksForTools: LlmClient = {
+      async *generateStream() {
+        yield {
+          type: 'tool_calls',
+          calls: [{ name: 'search_products', args: { query: 'mug' } }],
+        };
+        controller.abort(); // gone right after the model answered
+      },
+    };
+    const { service, catalog } = setup([], asksForTools);
+    const { events, sink } = recorder();
+
+    await service.stream(user, ask('x'), sink, controller.signal);
+
+    expect(catalog.search).not.toHaveBeenCalled();
+    expect(terminal(events)).toEqual([]);
+  });
+
+  it('keeps the limits on the streaming path: fallback after max rounds, one proposal (S5, S6, ST6)', async () => {
+    const loop = Array.from({ length: MAX_TOOL_ROUNDS }, () =>
+      calls({ name: 'propose_order', args: { items } }),
+    );
+    const { service, proposals } = setup(loop);
+    const { events, sink } = recorder();
+
+    await service.stream(user, ask('x'), sink, live());
+
+    expect(proposals.create).toHaveBeenCalledTimes(1);
+    expect(events.filter((e) => e.type === 'proposal')).toHaveLength(1);
+    expect(terminal(events)).toEqual([{ type: 'done', reply: FALLBACK_REPLY }]);
+  });
+
+  it('keeps the turn budget on the streaming path: error, no tools after it (ST6)', async () => {
+    let now = NOW;
+    const search = { name: 'search_products', args: { query: 'mug' } };
+    const slow: LlmClient = {
+      async *generateStream() {
+        now += 40_000;
+        yield* streamOf(calls(search));
+      },
+    };
+    const { service, catalog } = setup([], slow, { now: () => now });
+    const { events, sink } = recorder();
+
+    await service.stream(user, ask('x'), sink, live());
+
+    expect(catalog.search).toHaveBeenCalledTimes(1);
+    expect(terminal(events)).toEqual([
+      {
+        type: 'error',
+        error: {
+          code: 'CHAT_UNAVAILABLE',
+          message: 'The assistant took too long to answer. Please try again.',
+        },
+      },
+    ]);
+  });
+
+  it('logs the time to the first text chunk', async () => {
+    let now = NOW;
+    const { service } = setup(
+      [],
+      {
+        async *generateStream() {
+          now += 1234;
+          yield { type: 'text', text: 'Hi' };
+        },
+      },
+      { now: () => now },
+    );
+
+    await service.stream(user, ask('x'), recorder().sink, live());
+
+    expect(String(logs.mock.calls[0]?.[0])).toContain('firstTokenMs=1234');
   });
 });
