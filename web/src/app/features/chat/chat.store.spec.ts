@@ -1,15 +1,26 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { Subject, of, throwError, type Observable } from 'rxjs';
+import { Subject, concatMap, from, of, throwError, type Observable } from 'rxjs';
 import type {
   ChatMessageDto,
+  ChatProduct,
   ChatResponse,
+  ChatStreamEvent,
   Order,
   ProposalResponse,
 } from '../../core/api/api.models';
-import { ChatApi } from '../../core/api/chat.api';
+import { ChatApi, responseAsEvents } from '../../core/api/chat.api';
 import { ProposalsApi } from '../../core/api/proposals.api';
 import { CHAT_ERROR_TEXT, ChatStore, MAX_MESSAGE_CHARS } from './chat.store';
+
+const product = (productId: string): ChatProduct => ({
+  productId,
+  name: productId,
+  description: null,
+  priceCents: 100,
+  priceFormatted: '₪1.00',
+  stock: 3,
+});
 
 const proposal: ProposalResponse = {
   id: 'proposal-1',
@@ -37,17 +48,23 @@ function httpError(status: number, body?: unknown): HttpErrorResponse {
 describe('ChatStore', () => {
   let store: ChatStore;
   let send: ReturnType<typeof vi.fn<(messages: ChatMessageDto[]) => Observable<ChatResponse>>>;
+  let stream: ReturnType<typeof vi.fn<(messages: ChatMessageDto[]) => Observable<ChatStreamEvent>>>;
   let confirm: ReturnType<typeof vi.fn<(id: string) => Observable<Order>>>;
   let cancel: ReturnType<typeof vi.fn<(id: string) => Observable<ProposalResponse>>>;
 
   beforeEach(() => {
     sessionStorage.clear();
     send = vi.fn();
+    // By default a stream is the whole POST /chat reply as events (what the 404 fallback does),
+    // so the F8 tests below keep driving the store through `send`.
+    stream = vi.fn((messages: ChatMessageDto[]) =>
+      send(messages).pipe(concatMap((reply) => from(responseAsEvents(reply)))),
+    );
     confirm = vi.fn();
     cancel = vi.fn();
     TestBed.configureTestingModule({
       providers: [
-        { provide: ChatApi, useValue: { send } },
+        { provide: ChatApi, useValue: { send, stream } },
         { provide: ProposalsApi, useValue: { confirm, cancel } },
       ],
     });
@@ -67,7 +84,11 @@ describe('ChatStore', () => {
     send.mockReturnValue(reply);
 
     const done = store.send('  hello  ');
-    expect(store.messages()).toMatchObject([{ role: 'user', text: 'hello' }]);
+    // F9: the assistant message exists at once, streaming.
+    expect(store.messages()).toMatchObject([
+      { role: 'user', text: 'hello' },
+      { role: 'assistant', text: '', state: 'streaming' },
+    ]);
     expect(store.isSending()).toBe(true);
 
     reply.next({ reply: 'Hi!', products: [], proposal });
@@ -97,7 +118,7 @@ describe('ChatStore', () => {
     const first = store.send('one');
     await store.send('two');
     expect(send).toHaveBeenCalledTimes(1);
-    expect(roles()).toEqual(['user']);
+    expect(roles()).toEqual(['user', 'assistant']);
 
     reply.next({ reply: 'ok' });
     reply.complete();
@@ -241,12 +262,169 @@ describe('ChatStore', () => {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       providers: [
-        { provide: ChatApi, useValue: { send } },
+        { provide: ChatApi, useValue: { send, stream } },
         { provide: ProposalsApi, useValue: { confirm, cancel } },
       ],
     });
     const reloaded = TestBed.inject(ChatStore);
     reloaded.useUser('user-1');
     expect(reloaded.messages()[1]?.proposal?.state).toBe('open');
+  });
+  describe('streaming (F9)', () => {
+    let events: Subject<ChatStreamEvent>;
+
+    beforeEach(() => {
+      events = new Subject<ChatStreamEvent>();
+      stream.mockReturnValueOnce(events);
+    });
+
+    const reply = () => store.messages()[1];
+    const finish = (event: ChatStreamEvent) => {
+      events.next(event);
+      events.complete();
+    };
+
+    it('builds one assistant message from the events, in order', async () => {
+      const done = store.send('mugs?');
+      expect(reply()).toMatchObject({ role: 'assistant', state: 'streaming', step: 'thinking' });
+
+      events.next({ type: 'delta', text: 'Let me ' });
+      events.next({ type: 'delta', text: 'check.' });
+      expect(reply()).toMatchObject({ text: 'Let me check.', state: 'streaming' });
+      expect(reply()?.step).toBeUndefined();
+
+      events.next({ type: 'status', step: 'searching_products' });
+      expect(reply()?.step).toBe('searching_products');
+
+      events.next({ type: 'products', products: [product('a')] });
+      events.next({ type: 'products', products: [product('a'), product('b')] });
+      expect(reply()?.products?.map((p) => p.productId)).toEqual(['a', 'b']); // Replaced.
+
+      events.next({ type: 'proposal', proposal });
+      events.next({ type: 'delta', text: '\n\nHere you go.' });
+      expect(store.isSending()).toBe(true);
+
+      finish({ type: 'done', reply: 'Let me check.\n\nHere you go.' });
+      await done;
+
+      expect(reply()).toEqual({
+        id: expect.any(String),
+        createdAt: expect.any(String),
+        role: 'assistant',
+        text: 'Let me check.\n\nHere you go.',
+        products: [product('a'), product('b')],
+        proposal: { data: proposal, state: 'open' },
+      });
+      expect(store.isSending()).toBe(false);
+    });
+
+    it('keeps the partial text after an error event, adds the F8 message, and never sends the partial text back (ST2)', async () => {
+      const done = store.send('hello');
+      events.next({ type: 'delta', text: 'Half an ans' });
+      finish({ type: 'error', error: { code: 'CHAT_UNAVAILABLE', message: 'x' } });
+      await done;
+
+      expect(roles()).toEqual(['user', 'assistant', 'error']);
+      expect(reply()).toMatchObject({ text: 'Half an ans', state: 'failed' });
+      expect(store.messages()[2]?.text).toBe(CHAT_ERROR_TEXT.unavailable);
+
+      send.mockReturnValueOnce(of({ reply: 'Full answer' }));
+      await store.retry(store.messages()[2]?.id ?? '');
+      expect(stream.mock.calls[1]?.[0]).toEqual([{ role: 'user', content: 'hello' }]);
+      expect(roles()).toEqual(['user', 'assistant', 'assistant']);
+    });
+
+    it('keeps the partial text when the connection drops mid-stream', async () => {
+      const done = store.send('hello');
+      events.next({ type: 'delta', text: 'Half' });
+      events.error(httpError(0));
+      await done;
+
+      expect(reply()).toMatchObject({ text: 'Half', state: 'failed' });
+      expect(store.messages()[2]?.text).toBe(CHAT_ERROR_TEXT.generic);
+    });
+
+    it('removes the partial text when the reply was blocked', async () => {
+      const done = store.send('hello');
+      events.next({ type: 'delta', text: 'Something the filter stopped' });
+      finish({
+        type: 'error',
+        error: { code: 'CHAT_UNAVAILABLE', message: 'x', details: { reason: 'blocked' } },
+      });
+      await done;
+
+      expect(roles()).toEqual(['user', 'error']);
+      expect(JSON.stringify(store.messages())).not.toContain('filter stopped');
+      expect(store.messages()[1]?.text).toBe(CHAT_ERROR_TEXT.unavailable);
+    });
+
+    it('a blocked reply keeps the products and proposal that arrived, without its text', async () => {
+      const done = store.send('hello');
+      events.next({ type: 'products', products: [product('a')] });
+      events.next({ type: 'proposal', proposal });
+      events.next({ type: 'delta', text: 'Blocked words' });
+      finish({
+        type: 'error',
+        error: { code: 'CHAT_UNAVAILABLE', message: 'x', details: { reason: 'blocked' } },
+      });
+      await done;
+
+      expect(reply()).toMatchObject({ text: '', state: 'failed', proposal: { state: 'open' } });
+      expect(reply()?.products).toHaveLength(1);
+    });
+
+    it('Stop aborts, keeps what arrived, and the proposal can still be confirmed (ST8)', async () => {
+      const done = store.send('buy 2');
+      events.next({ type: 'proposal', proposal });
+      events.next({ type: 'delta', text: 'I prepared' });
+
+      store.stop();
+      await done;
+
+      expect(events.observed).toBe(false); // Unsubscribed: ChatApi aborts the fetch.
+      expect(store.isSending()).toBe(false);
+      expect(reply()).toMatchObject({ text: 'I prepared', state: 'stopped' });
+      expect(reply()?.step).toBeUndefined();
+
+      confirm.mockReturnValue(of({} as Order));
+      await expect(store.confirmProposal(reply()?.id ?? '')).resolves.toBe('confirmed');
+
+      send.mockReturnValueOnce(of({ reply: 'ok' }));
+      await store.send('thanks');
+      expect(stream.mock.calls[1]?.[0]).toEqual([
+        { role: 'user', content: 'buy 2' },
+        { role: 'user', content: 'thanks' },
+      ]);
+    });
+
+    it('a reload mid-stream shows the reply as stopped', () => {
+      void store.send('hello');
+      events.next({ type: 'delta', text: 'Part' });
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [
+          { provide: ChatApi, useValue: { send, stream } },
+          { provide: ProposalsApi, useValue: { confirm, cancel } },
+        ],
+      });
+      const reloaded = TestBed.inject(ChatStore);
+      reloaded.useUser('user-1');
+      expect(reloaded.messages()[1]).toMatchObject({ text: 'Part', state: 'stopped' });
+      expect(reloaded.messages()[1]?.step).toBeUndefined();
+    });
+
+    it('switching user stops the stream; the reply stays with its user', async () => {
+      const done = store.send('hello');
+      events.next({ type: 'delta', text: 'Part' });
+
+      store.useUser('user-2');
+      await done;
+      expect(events.observed).toBe(false);
+      expect(store.messages()).toEqual([]);
+
+      store.useUser('user-1');
+      expect(reply()).toMatchObject({ text: 'Part', state: 'stopped' });
+    });
   });
 });

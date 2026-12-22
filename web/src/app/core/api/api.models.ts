@@ -113,3 +113,24 @@ export interface ChatResponse {
   products?: ChatProduct[];
   proposal?: ProposalResponse;
 }
+
+/** What the assistant is doing while a reply streams (POST /chat/stream `status` events). */
+export type ChatStep = 'thinking' | 'searching_products' | 'checking_orders' | 'preparing_proposal';
+
+/** The API error shape, as sent inside a stream's `error` event. */
+export interface ApiErrorBody {
+  code: string;
+  message: string;
+  details?: unknown;
+}
+
+/** One event of POST /chat/stream, in order; `done` or `error` ends the stream. */
+export type ChatStreamEvent =
+  | { type: 'status'; step: ChatStep }
+  /** The full current list: replaces earlier ones. */
+  | { type: 'products'; products: ChatProduct[] }
+  | { type: 'proposal'; proposal: ProposalResponse }
+  | { type: 'delta'; text: string }
+  /** All the turn's text, joined. */
+  | { type: 'done'; reply: string }
+  | { type: 'error'; error: ApiErrorBody };

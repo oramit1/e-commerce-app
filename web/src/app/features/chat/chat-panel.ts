@@ -74,6 +74,7 @@ export const EXAMPLE_PROMPTS = [
       role="log"
       aria-live="polite"
       aria-label="Conversation"
+      [attr.aria-busy]="store.isSending()"
     >
       @if (store.isEmpty()) {
         <div class="empty flex flex-1 flex-col items-center justify-center gap-3 text-center">
@@ -96,13 +97,6 @@ export const EXAMPLE_PROMPTS = [
           [retryable]="last && message.role === 'error'"
           (navigated)="closed.emit()"
         />
-      }
-
-      @if (store.isSending()) {
-        <div class="thinking flex items-center gap-2 self-start" role="status">
-          <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
-          <span class="mat-font-body-sm">Thinking…</span>
-        </div>
       }
     </div>
 
@@ -135,15 +129,28 @@ export const EXAMPLE_PROMPTS = [
           >
         }
       </div>
-      <button
-        mat-icon-button
-        type="submit"
-        class="send"
-        aria-label="Send message"
-        [disabled]="!canSend()"
-      >
-        <mat-icon>send</mat-icon>
-      </button>
+      @if (store.isSending()) {
+        <button
+          mat-icon-button
+          type="button"
+          class="stop"
+          aria-label="Stop the reply"
+          matTooltip="Stop"
+          (click)="store.stop()"
+        >
+          <mat-icon>stop_circle</mat-icon>
+        </button>
+      } @else {
+        <button
+          mat-icon-button
+          type="submit"
+          class="send"
+          aria-label="Send message"
+          [disabled]="!canSend()"
+        >
+          <mat-icon>send</mat-icon>
+        </button>
+      }
     </form>
   `,
   styles: [
@@ -179,9 +186,6 @@ export const EXAMPLE_PROMPTS = [
         :host {
           animation: none;
         }
-        .dots span {
-          animation: none !important;
-        }
       }
       /* UC8: phones get the whole screen. */
       @media (max-width: 639.98px) {
@@ -211,41 +215,6 @@ export const EXAMPLE_PROMPTS = [
         height: 40px;
         font-size: 40px;
         color: var(--app-color-primary);
-      }
-      .thinking {
-        padding: var(--app-space-2) var(--app-space-3);
-        border-radius: var(--app-radius-lg);
-        background: var(--app-color-surface-container);
-        color: var(--app-color-on-surface-muted);
-      }
-      .dots {
-        display: inline-flex;
-        gap: 3px;
-      }
-      .dots span {
-        width: 6px;
-        height: 6px;
-        border-radius: var(--app-radius-full);
-        background: currentColor;
-        animation: dot 1.2s infinite ease-in-out;
-      }
-      .dots span:nth-child(2) {
-        animation-delay: 0.15s;
-      }
-      .dots span:nth-child(3) {
-        animation-delay: 0.3s;
-      }
-      @keyframes dot {
-        0%,
-        80%,
-        100% {
-          opacity: 0.3;
-          transform: translateY(0);
-        }
-        40% {
-          opacity: 1;
-          transform: translateY(-3px);
-        }
       }
       .composer {
         border-top: 1px solid var(--app-color-outline);
@@ -283,7 +252,8 @@ export const EXAMPLE_PROMPTS = [
       .counter.at-limit {
         color: var(--app-color-error);
       }
-      .send:not(:disabled) {
+      .send:not(:disabled),
+      .stop {
         color: var(--app-color-primary);
       }
       .visually-hidden {

@@ -12,9 +12,10 @@ import {
   minThinkingLevel,
   toFunctionDeclaration,
   toGeminiContents,
+  readGeminiStream,
   toLlmError,
-  toLlmResult,
 } from './gemini.client.js';
+import type { LlmStreamChunk } from './llm-client.js';
 import {
   LlmBlockedError,
   LlmRateLimitedError,
@@ -30,6 +31,28 @@ function response(
 }
 
 const live = new AbortController().signal;
+
+async function* streamOf(
+  ...responses: GenerateContentResponse[]
+): AsyncGenerator<GenerateContentResponse> {
+  for (const r of responses) yield await Promise.resolve(r);
+}
+
+async function read(
+  ...responses: GenerateContentResponse[]
+): Promise<LlmStreamChunk[]> {
+  const chunks: LlmStreamChunk[] = [];
+  for await (const chunk of readGeminiStream(streamOf(...responses))) {
+    chunks.push(chunk);
+  }
+  return chunks;
+}
+
+const modelChunk = (
+  parts: Content['parts'],
+  extra: Partial<GenerateContentResponse> = {},
+): GenerateContentResponse =>
+  response({ candidates: [{ content: { role: 'model', parts } }], ...extra });
 
 describe('Gemini mapping', () => {
   it('declares tools with parametersJsonSchema', () => {
@@ -75,7 +98,7 @@ describe('Gemini mapping', () => {
     ]);
   });
 
-  it('replays the model Content unchanged (thought signatures) when providerData is present', () => {
+  it('replays every streamed chunk Content unchanged and in order (thought signatures)', () => {
     const modelContent: Content = {
       role: 'model',
       parts: [
@@ -89,16 +112,22 @@ describe('Gemini mapping', () => {
         },
       ],
     };
-    const [content] = toGeminiContents([
+    const signatureOnly: Content = {
+      role: 'model',
+      parts: [{ text: '', thoughtSignature: 'bGF0ZXI=' }],
+    };
+    const contents = toGeminiContents([
       {
         role: 'assistant',
         toolCalls: [
           { id: 'c1', name: 'search_products', args: { query: 'mug' } },
         ],
-        providerData: modelContent,
+        providerData: [modelContent, signatureOnly],
       },
     ]);
-    expect(content).toBe(modelContent);
+    expect(contents).toHaveLength(2);
+    expect(contents[0]).toBe(modelContent);
+    expect(contents[1]).toBe(signatureOnly);
   });
 
   it('builds functionCall parts when there is no providerData', () => {
@@ -118,90 +147,105 @@ describe('Gemini mapping', () => {
       },
     ]);
   });
+});
 
-  it('returns tool calls with the whole model Content as providerData', () => {
-    const content: Content = {
-      role: 'model',
-      parts: [
-        { text: 'thinking', thought: true },
-        {
-          functionCall: {
-            id: 'c1',
-            name: 'search_products',
-            args: { query: 'mug' },
-          },
-          thoughtSignature: 'sig',
-        },
-      ],
-    };
-    const result = toLlmResult(
-      response({
-        candidates: [{ content, finishReason: FinishReason.STOP }],
-        usageMetadata: { totalTokenCount: 42 },
-      }),
-    );
-    expect(result).toEqual({
-      type: 'tool_calls',
-      calls: [{ id: 'c1', name: 'search_products', args: { query: 'mug' } }],
-      usage: { totalTokens: 42 },
-      providerData: content,
-    });
+describe('readGeminiStream', () => {
+  it('streams the answer text as it arrives, never the thought parts', async () => {
+    await expect(
+      read(
+        modelChunk([{ text: 'secret reasoning', thought: true }]),
+        modelChunk([{ text: 'Hel' }]),
+        modelChunk([{ text: 'lo!' }], {
+          usageMetadata: { totalTokenCount: 9 },
+        }),
+      ),
+    ).resolves.toEqual([
+      { type: 'text', text: 'Hel' },
+      { type: 'text', text: 'lo!' },
+      { type: 'usage', usage: { totalTokens: 9 } },
+    ]);
   });
 
-  it('returns text without the thought parts', () => {
-    const result = toLlmResult(
-      response({
-        candidates: [
-          {
-            content: {
-              role: 'model',
-              parts: [
-                { text: 'secret reasoning', thought: true },
-                { text: 'Hello!' },
-              ],
-            },
-            finishReason: FinishReason.STOP,
-          },
-        ],
-      }),
-    );
-    expect(result).toEqual({
-      type: 'text',
-      text: 'Hello!',
-      usage: { totalTokens: 0 },
+  it('emits the tool calls once complete, with every chunk Content as providerData', async () => {
+    const thinking = modelChunk([{ text: 'hmm', thought: true }]);
+    const call = modelChunk([
+      {
+        functionCall: {
+          id: 'c1',
+          name: 'search_products',
+          args: { query: 'mug' },
+        },
+        thoughtSignature: 'sig',
+      },
+    ]);
+    const signature = modelChunk([{ text: '', thoughtSignature: 'sig2' }], {
+      usageMetadata: { totalTokenCount: 42 },
     });
+    await expect(read(thinking, call, signature)).resolves.toEqual([
+      {
+        type: 'tool_calls',
+        calls: [{ id: 'c1', name: 'search_products', args: { query: 'mug' } }],
+        providerData: [thinking, call, signature].map(
+          (r) => r.candidates?.[0]?.content,
+        ),
+      },
+      { type: 'usage', usage: { totalTokens: 42 } },
+    ]);
+  });
+
+  it('streams text and then the tool calls of the same round (ST7)', async () => {
+    const chunks = await read(
+      modelChunk([{ text: 'Let me check.' }]),
+      modelChunk([
+        { functionCall: { name: 'get_product', args: { productId: 'p' } } },
+      ]),
+    );
+    expect(chunks.map((c) => c.type)).toEqual(['text', 'tool_calls', 'usage']);
+  });
+
+  it('throws blocked mid-stream on a SAFETY finish, after the text already sent', async () => {
+    const seen: LlmStreamChunk[] = [];
+    await expect(async () => {
+      for await (const chunk of readGeminiStream(
+        streamOf(
+          modelChunk([{ text: 'partial' }]),
+          response({
+            candidates: [
+              {
+                content: { role: 'model', parts: [{ text: ' more' }] },
+                finishReason: FinishReason.SAFETY,
+              },
+            ],
+          }),
+        ),
+      )) {
+        seen.push(chunk);
+      }
+    }).rejects.toThrow(LlmBlockedError);
+    expect(seen).toEqual([{ type: 'text', text: 'partial' }]);
   });
 
   it.each([
     [
       'a blocked prompt',
-      response({ promptFeedback: { blockReason: BlockedReason.SAFETY } }),
+      [response({ promptFeedback: { blockReason: BlockedReason.SAFETY } })],
     ],
-    ['no candidates', response({ candidates: [] })],
-    [
-      'a SAFETY finish',
-      response({
-        candidates: [
-          {
-            content: { role: 'model', parts: [{ text: 'partial' }] },
-            finishReason: FinishReason.SAFETY,
-          },
-        ],
-      }),
-    ],
+    ['no candidates', [response({ candidates: [] })]],
     [
       'an empty answer',
-      response({
-        candidates: [
-          {
-            content: { role: 'model', parts: [] },
-            finishReason: FinishReason.STOP,
-          },
-        ],
-      }),
+      [
+        response({
+          candidates: [
+            {
+              content: { role: 'model', parts: [] },
+              finishReason: FinishReason.STOP,
+            },
+          ],
+        }),
+      ],
     ],
-  ])('treats %s as blocked', (_label, res) => {
-    expect(() => toLlmResult(res)).toThrow(LlmBlockedError);
+  ])('treats %s as blocked', async (_label, responses) => {
+    await expect(read(...responses)).rejects.toThrow(LlmBlockedError);
   });
 });
 
@@ -257,12 +301,16 @@ describe('GeminiLlmClient request config', () => {
     const answer = Object.assign(new GenerateContentResponse(), {
       candidates: [{ content: { role: 'model', parts: [{ text: 'hi' }] } }],
     });
-    const call = vi.spyOn(models, 'generateContent').mockResolvedValue(answer);
+    const call = vi
+      .spyOn(models, 'generateContentStream')
+      .mockResolvedValue(streamOf(answer));
 
-    await client.generate(
+    for await (const chunk of client.generateStream(
       { system: 's', messages: [{ role: 'user', text: 'hi' }], tools: [] },
       new AbortController().signal,
-    );
+    )) {
+      expect(chunk.type).not.toBe('tool_calls');
+    }
 
     expect(call.mock.calls[0]?.[0].config?.thinkingConfig).toEqual({
       thinkingLevel: ThinkingLevel.MINIMAL,

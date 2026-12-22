@@ -75,4 +75,46 @@ describe('ChatMessageView', () => {
       true,
     );
   });
+  describe('streaming (F9)', () => {
+    it('shows only the step while no text has arrived', () => {
+      const el = render({
+        ...base,
+        role: 'assistant',
+        text: '',
+        state: 'streaming',
+        step: 'thinking',
+      });
+      expect(el.querySelector('.bubble')).toBeNull();
+      expect(el.querySelector('.step')!.textContent).toContain('Thinking…');
+    });
+
+    it('streams plain text with a caret, and the current step below it (ST10)', () => {
+      const el = render({
+        ...base,
+        role: 'assistant',
+        text: 'Let me <b>check</b>.',
+        state: 'streaming',
+        step: 'searching_products',
+      });
+      const bubble = el.querySelector('.bubble')!;
+      expect(bubble.querySelector('b')).toBeNull();
+      expect(bubble.querySelector('.text')!.textContent).toBe('Let me <b>check</b>.');
+      expect(bubble.querySelector('.caret')!.getAttribute('aria-hidden')).toBe('true');
+      expect(el.querySelector('.step')!.textContent).toContain('Searching products…');
+    });
+
+    it('marks a stopped reply and shows no caret', () => {
+      const el = render({ ...base, role: 'assistant', text: 'Half', state: 'stopped' });
+      expect(el.querySelector('.caret')).toBeNull();
+      expect(el.querySelector('.step')).toBeNull();
+      expect(el.querySelector('.note')!.textContent).toContain('Stopped');
+    });
+
+    it('a finished reply has no caret, step or note', () => {
+      const el = render({ ...base, role: 'assistant', text: 'Done.' });
+      expect(el.querySelector('.caret')).toBeNull();
+      expect(el.querySelector('.step')).toBeNull();
+      expect(el.querySelector('.note')).toBeNull();
+    });
+  });
 });
